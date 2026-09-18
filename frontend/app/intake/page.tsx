@@ -43,6 +43,14 @@ export default function IntakePage() {
       setError("Please upload a PDF or CSV statement.");
       return;
     }
+    if (selectedFile.size > 10 * 1024 * 1024) {
+      setError("Please choose a statement smaller than 10 MB.");
+      return;
+    }
+    if (!/\.(pdf|csv)$/i.test(selectedFile.name)) {
+      setError("Please choose a PDF or CSV bank statement.");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -94,14 +102,12 @@ export default function IntakePage() {
       <SurfaceCard>
         <span className="eyebrow">Upload-first intake</span>
         <h1 className="headline mt-4 text-4xl font-extrabold">Upload bank statement to start scoring</h1>
-        <p className="mt-2 text-sm muted">
-          Only basic borrower details are needed. Cred-ible derives behavioral signals automatically from statement transactions.
-        </p>
+        <p className="mt-2 text-sm muted">Tell us a little about the borrower, then upload a recent statement. We only use transaction patterns needed for this assessment.</p>
       </SurfaceCard>
 
       <form className="space-y-5" onSubmit={submitStatement}>
         <SurfaceTile>
-          <h2 className="headline text-xl font-bold">Step 1 — Basic info</h2>
+          <h2 className="headline text-xl font-bold">Step 1 — Basic details</h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="form-label">
               Full name
@@ -152,10 +158,10 @@ export default function IntakePage() {
         </SurfaceTile>
 
         <SurfaceTile>
-          <h2 className="headline text-xl font-bold">Step 2 — Statement upload</h2>
+          <h2 className="headline text-xl font-bold">Step 2 — Upload a statement</h2>
           <div className="mt-4 rounded-2xl border border-dashed border-outline-variant/50 bg-surface-low/80 p-5">
             <p className="text-sm font-semibold text-slate-100">Upload your bank statement (PDF or CSV)</p>
-            <p className="mt-1 text-xs muted">Supported banks: SBI, HDFC, Axis, ICICI. Other banks are also supported.</p>
+            <p className="mt-1 text-xs muted">PDF or CSV, up to 10 MB. SBI, HDFC, Axis, and ICICI formats are recognised; other banks use a safe generic parser.</p>
             <input
               className="mt-4 form-input"
               type="file"
@@ -177,7 +183,7 @@ export default function IntakePage() {
 
         <div className="flex flex-wrap gap-3">
           <button type="submit" className="btn-primary text-sm" disabled={isSubmitting}>
-            {isSubmitting ? "Parsing statement..." : "Start AI processing"}
+            {isSubmitting ? "Reading statement..." : "See assessment"}
           </button>
           <ActionLink href="/persona-selection" variant="secondary" className="text-sm">
             Persona demo

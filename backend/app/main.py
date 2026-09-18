@@ -7,11 +7,11 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .agents import get_orchestration_status, run_all_agents
-from . import storage
+from . import mailer, storage
 from .auth import (
     AuthError,
     authenticate,
@@ -236,23 +236,33 @@ async def logout(user: dict = Depends(get_current_user)) -> dict:
     return {"message": "Signed out."}
 
 
-@app.post("/auth/password-reset/request")
-async def password_reset_request(payload: PasswordResetRequest) -> dict:
+def _deliver_password_reset(recipient: str, token: str) -> None:
     try:
-        token = storage.create_password_reset(payload.work_email)
+        mailer.send_password_reset_email(recipient, token)
+    except mailer.EmailError:
+        storage.discard_password_reset(token)
+        logger.exception("A password reset email could not be delivered.")
+
+
+@app.post("/auth/password-reset/request")
+async def password_reset_request(
+    payload: PasswordResetRequest, background_tasks: BackgroundTasks
+) -> dict:
+    # Checked before the lookup so the answer never depends on whether the account exists.
+    if not mailer.is_configured():
+        raise HTTPException(status_code=503, detail="Password reset email is not configured.")
+
+    work_email = payload.work_email.strip()
+    try:
+        token = storage.create_password_reset(work_email)
     except AuthError:
         token = None
 
-    if token is not None and os.getenv("CREDIBLE_ENV", "development").lower() not in {
-        "prod",
-        "production",
-    }:
-        logger.info("Password reset token for %s: %s", payload.work_email, token)
+    if token is not None:
+        background_tasks.add_task(_deliver_password_reset, work_email, token)
 
     return {
-        "message": (
-            "If an account exists for that address, a reset link has been sent."
-        )
+        "message": "If an account exists for that email, a reset link has been sent."
     }
 
 

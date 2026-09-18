@@ -58,13 +58,12 @@ export default function ResultPage() {
 
   return (
     <div className="w-full max-w-[1400px] mx-auto text-slate-200 mb-12">
-      {/* Back button */}
       <button 
         onClick={() => window.history.back()} 
         className="flex items-center gap-2 text-sm text-gray-400 hover:text-white transition-colors mb-6"
       >
         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-        Back to Operations
+        Back to assessment
       </button>
 
       {storedResult.fallbackUsed ? (

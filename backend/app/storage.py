@@ -367,6 +367,14 @@ def create_password_reset(
         return token
 
 
+def discard_password_reset(token: str) -> None:
+    """Remove a newly-created reset token when its email cannot be sent."""
+    with _get_connection() as conn:
+        conn.execute(
+            "DELETE FROM password_resets WHERE token_hash = ?", (_token_fingerprint(token),)
+        )
+
+
 def consume_password_reset(token: str, new_password: str) -> bool:
     if not token:
         return False

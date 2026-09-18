@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import pytest
 
-from app import storage
+from app import mailer, storage
 from app.auth import authenticate, create_user
 from app.storage import StorageError, _token_fingerprint, hash_password, verify_password
 
@@ -272,7 +272,80 @@ def test_response_never_carries_the_password_hash(client, analyst_headers):
     assert "password" not in body
 
 
-def test_reset_request_never_returns_the_token(client):
+@pytest.fixture
+def outbox(monkeypatch):
+    """Configure recovery email and collect messages instead of sending them."""
+    for name in mailer.REQUIRED_SETTINGS:
+        monkeypatch.setenv(name, "https://app.example/reset-password")
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        mailer, "send_password_reset_email", lambda to, token: sent.append((to, token))
+    )
+    return sent
+
+
+def test_reset_request_emails_a_working_token(client, outbox):
+    _make_user("mailed@example.com")
+    client.post("/auth/password-reset/request", json={"work_email": "mailed@example.com"})
+
+    [(recipient, token)] = outbox
+    assert recipient == "mailed@example.com"
+    response = client.post(
+        "/auth/password-reset/confirm",
+        json={"token": token, "new_password": "a-completely-new-password"},
+    )
+    assert response.status_code == 200
+
+
+def test_reset_token_is_discarded_when_the_email_fails(client, outbox, monkeypatch):
+    _make_user("undelivered@example.com")
+    attempted: list[str] = []
+
+    def fail(_recipient: str, token: str) -> None:
+        attempted.append(token)
+        raise mailer.EmailDeliveryError("mail server unreachable")
+
+    monkeypatch.setattr(mailer, "send_password_reset_email", fail)
+    response = client.post(
+        "/auth/password-reset/request", json={"work_email": "undelivered@example.com"}
+    )
+
+    assert response.status_code == 200
+    assert storage.consume_password_reset(attempted[0], "a-completely-new-password") is False
+
+
+@pytest.mark.parametrize("email", ["unconfigured@example.com", "nobody@example.com"])
+def test_reset_request_is_unavailable_without_email_settings(client, monkeypatch, email):
+    for name in mailer.REQUIRED_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    if email.startswith("unconfigured"):
+        _make_user(email)
+    response = client.post("/auth/password-reset/request", json={"work_email": email})
+    assert response.status_code == 503
+
+
+def test_reset_email_links_to_the_reset_page(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *_args, **_kwargs): ...
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def starttls(self): ...
+        def login(self, *_args): ...
+        def send_message(self, message): sent.append(message)
+
+    for name in mailer.REQUIRED_SETTINGS:
+        monkeypatch.setenv(name, "value")
+    monkeypatch.setenv("CREDIBLE_PASSWORD_RESET_URL", "https://app.example/reset-password")
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+
+    mailer.send_password_reset_email("someone@example.com", "a-token")
+
+    assert "https://app.example/reset-password?token=a-token" in sent[0].get_content()
+
+
+def test_reset_request_never_returns_the_token(client, outbox):
     _make_user("reset@example.com")
     response = client.post(
         "/auth/password-reset/request", json={"work_email": "reset@example.com"}
@@ -281,7 +354,7 @@ def test_reset_request_never_returns_the_token(client):
     assert "token" not in response.json()
 
 
-def test_reset_request_does_not_reveal_whether_the_account_exists(client):
+def test_reset_request_does_not_reveal_whether_the_account_exists(client, outbox):
     known = client.post(
         "/auth/password-reset/request", json={"work_email": "reset@example.com"}
     )
