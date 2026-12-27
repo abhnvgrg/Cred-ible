@@ -13,6 +13,12 @@ export interface AuthSession {
 
 const AUTH_SESSION_KEY = "cred-ible:auth-session:v1";
 const AUTH_TOKEN_KEY = "cred-ible:session-token:v1";
+export const AUTH_CHANGED_EVENT = "cred-ible:auth-changed";
+const DEFAULT_SIGNED_IN_PATH = "/persona-selection";
+
+function notifyAuthChanged(): void {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
+}
 
 function setSessionStorageValue(key: string, value: string): boolean {
   if (typeof window === "undefined") return false;
@@ -40,6 +46,7 @@ export function saveAuthSession(session: AuthSession): boolean {
       window.localStorage.setItem(AUTH_TOKEN_KEY, session.session_token);
     }
   } catch {}
+  notifyAuthChanged();
   return ok;
 }
 
@@ -59,4 +66,22 @@ export function clearSessionToken(): void {
       window.localStorage.removeItem(AUTH_TOKEN_KEY);
     }
   } catch {}
+  notifyAuthChanged();
+}
+
+/** Builds a sign-in or register link that returns the visitor to `nextPath`. */
+export function authLink(page: "/login" | "/register", nextPath: string | null): string {
+  return nextPath ? `${page}?next=${encodeURIComponent(nextPath)}` : page;
+}
+
+/** Accepts only paths inside this app, so a crafted link cannot redirect elsewhere. */
+export function safeNextPath(rawPath: string | null): string {
+  if (!rawPath?.startsWith("/")) return DEFAULT_SIGNED_IN_PATH;
+  try {
+    const base = "http://app.invalid";
+    const url = new URL(rawPath, base);
+    return url.origin === base ? `${url.pathname}${url.search}` : DEFAULT_SIGNED_IN_PATH;
+  } catch {
+    return DEFAULT_SIGNED_IN_PATH;
+  }
 }

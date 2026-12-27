@@ -11,7 +11,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from .agents import get_orchestration_status, run_all_agents
-from . import mailer, storage
+from . import database, mailer, storage
 from .auth import (
     AuthError,
     authenticate,
@@ -61,6 +61,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(_: FastAPI):
     init_db()
     yield
+    database.close_pool()
 
 
 def _seconds_until_expiry(expires_at_utc: str) -> int:

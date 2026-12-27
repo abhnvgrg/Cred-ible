@@ -1,6 +1,7 @@
 "use client";
 
 import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
+import { SignInPrompt } from "@/components/SignInPrompt";
 import { apiFetch } from "@/lib/api";
 import { SIMULATION_RESULT_KEY, loadParsedStatementResult, loadScoreResult, type ComplianceStatus } from "@/lib/scoring";
 import {
@@ -8,6 +9,7 @@ import {
   type SimulationAnalysisJson,
   type WhatIfSimulationResponse,
 } from "@/lib/simulation-analysis";
+import { useSignedIn } from "@/lib/use-signed-in";
 import { useEffect, useMemo, useState } from "react";
 
 interface WhatIfRequest {
@@ -25,6 +27,7 @@ interface WhatIfRequest {
 type BaselineDetail = Omit<WhatIfRequest, "base_score" | "income_shift" | "compliance_boost" | "debt_reduction">;
 
 export default function WhatIfPage() {
+  const signedIn = useSignedIn();
   const [baseScore, setBaseScore] = useState(670);
   const [baselineDetail, setBaselineDetail] = useState<BaselineDetail>({});
   const [incomeShift, setIncomeShift] = useState(12);
@@ -63,6 +66,8 @@ export default function WhatIfPage() {
   );
 
   useEffect(() => {
+    if (!signedIn) return;
+
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setIsLoading(true);
@@ -104,7 +109,7 @@ export default function WhatIfPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [payload]);
+  }, [payload, signedIn]);
 
   const projectedScore = result?.projected_score ?? baseScore;
   const scoreDelta = result?.score_delta ?? 0;
@@ -120,7 +125,15 @@ export default function WhatIfPage() {
         </p>
       </SurfaceCard>
 
-      <div className="grid gap-5 lg:grid-cols-[1.05fr_0.95fr]">
+      {signedIn === false ? (
+        <SignInPrompt
+          title="Sign in to run a simulation"
+          description="The simulator needs an account. Your current assessment stays in this tab while you sign in."
+          nextPath="/what-if"
+        />
+      ) : null}
+
+      {signedIn ? <div className="grid gap-5 lg:grid-cols-[1.05fr_0.95fr]">
         <SurfaceCard className="space-y-6">
           <Slider
             label="Increase monthly income stability"
@@ -184,9 +197,9 @@ export default function WhatIfPage() {
             </ActionLink>
           </div>
         </SurfaceCard>
-      </div>
+      </div> : null}
 
-      {analysis ? (
+      {signedIn && analysis ? (
         <SurfaceCard>
           <span className="eyebrow">Simulation Summary</span>
           <h2 className="headline mt-3 text-2xl font-extrabold">Audit available on Result page</h2>
@@ -201,7 +214,7 @@ export default function WhatIfPage() {
             </ActionLink>
           </div>
         </SurfaceCard>
-      ) : result ? (
+      ) : signedIn && result ? (
         <SurfaceCard>
           <p className="headline text-xl font-bold">Detailed audit unavailable</p>
           <p className="mt-2 text-sm muted">

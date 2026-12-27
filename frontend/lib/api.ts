@@ -1,4 +1,5 @@
-import { loadSessionToken } from "./auth";
+import { clearSessionToken, loadSessionToken } from "./auth";
+import { markBackendAwake, markBackendUnknown, waitForBackend } from "@/lib/backend-status";
 import { API_BASE_URL } from "@/lib/env";
 
 type QueryValue = string | number | boolean | null | undefined;
@@ -7,6 +8,20 @@ type ApiRequestInit = RequestInit & {
   query?: Record<string, QueryValue>;
   timeoutMs?: number;
 };
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function isSignInRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
 
 function buildApiUrl(path: string, query?: Record<string, QueryValue>): string {
   const normalizedPath = path.startsWith("/") ? path.slice(1) : path;
@@ -54,6 +69,9 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
   }
 
   try {
+    // The timeout below covers the request itself, not the time the backend needs to start.
+    await waitForBackend(abortController.signal);
+
     if (timeoutMs > 0) {
       timeoutHandle = setTimeout(() => abortController.abort(), timeoutMs);
     }
@@ -64,6 +82,10 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
       signal: abortController.signal,
       cache: requestInit.cache ?? "no-store"
     });
+
+    if (response.status < 500) {
+      markBackendAwake();
+    }
 
     if (!response.ok) {
       const bodyText = await response.text();
@@ -94,8 +116,16 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
         }
       }
 
+      // Sign-in itself answers 401 for a wrong password, which says nothing about the stored session.
+      if (response.status === 401 && path !== "/auth/login") {
+        clearSessionToken();
+      }
+
       const clippedDetail = detail.length > 240 ? `${detail.slice(0, 237)}...` : detail;
-      throw new Error(`API request failed (${response.status}): ${clippedDetail || response.statusText}`);
+      throw new ApiError(
+        `API request failed (${response.status}): ${clippedDetail || response.statusText}`,
+        response.status
+      );
     }
 
     if (response.status === 204) {
@@ -109,11 +139,15 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
 
     return (await response.text()) as T;
   } catch (error) {
+    if (!(error instanceof ApiError) || error.status >= 500) {
+      markBackendUnknown();
+    }
+
     if (abortController.signal.aborted) {
       throw new Error("Request timed out while contacting Cred-ible API. Please retry.");
     }
 
-    if (error instanceof Error && error.message.startsWith("API request failed")) {
+    if (error instanceof ApiError) {
       throw error;
     }
 

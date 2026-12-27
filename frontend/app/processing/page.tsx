@@ -1,12 +1,14 @@
 "use client";
 
 import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
-import { apiFetch } from "@/lib/api";
+import { SignInPrompt } from "@/components/SignInPrompt";
+import { apiFetch, isSignInRequired } from "@/lib/api";
 import { loadOfflinePersonaPayload, scoreBorrowerOffline } from "@/lib/offline-score";
 import type { BorrowerSignalInput, ScoreResponse } from "@/lib/scoring";
 import { clearStatementData, loadIntakePayload, saveScoreResult } from "@/lib/scoring";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { useBackendWaiting } from "@/lib/use-backend-waiting";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 type AgentStatus = "pending" | "running" | "done" | "error";
 
@@ -20,7 +22,8 @@ const AGENTS = [
 const MIN_DURATION_MS = 3200;
 const NAV_DELAY_MS = 600;
 const MISSING_PAYLOAD_REDIRECT_MS = 1800;
-const REQUEST_TIMEOUT_MS = 12000;
+// Longer than the 14 seconds the backend allows its optional LLM agents.
+const REQUEST_TIMEOUT_MS = 20000;
 
 function statusBadgeClass(status: AgentStatus): string {
   if (status === "done") return "bg-emerald-500/20 text-emerald-200";
@@ -76,8 +79,11 @@ function ProcessingPageContent() {
   const [agentStatuses, setAgentStatuses] = useState<AgentStatus[]>(AGENTS.map(() => "pending"));
   const [statusMessage, setStatusMessage] = useState("Preparing your assessment...");
   const [error, setError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [missingPayload, setMissingPayload] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const backendWaiting = useBackendWaiting();
+  const scoringRequest = useRef<AbortController | null>(null);
 
   const progressPercentage = useMemo(() => {
     if (error) return 100;
@@ -89,6 +95,8 @@ function ProcessingPageContent() {
   useEffect(() => {
     let cancelled = false;
     const timers: number[] = [];
+    const controller = new AbortController();
+    scoringRequest.current = controller;
 
     const persistResultAndNavigate = (
       response: ScoreResponse,
@@ -122,6 +130,7 @@ function ProcessingPageContent() {
 
     const runScoring = async () => {
       setError(null);
+      setNeedsSignIn(false);
       setMissingPayload(false);
       setAgentStatuses(AGENTS.map(() => "pending"));
       setStatusMessage(persona ? `Loading demo persona: ${toDisplayName(persona)}` : "Loading intake payload");
@@ -140,6 +149,7 @@ function ProcessingPageContent() {
           setStatusMessage("Reviewing income, payment, digital-consistency, and data-quality signals...");
           response = await apiFetch<ScoreResponse>(`/score/demo/${encodeURIComponent(persona)}`, {
             method: "POST",
+            signal: controller.signal,
             timeoutMs: REQUEST_TIMEOUT_MS
           });
         } else {
@@ -162,6 +172,7 @@ function ProcessingPageContent() {
           response = await apiFetch<ScoreResponse>("/score", {
             method: "POST",
             body: JSON.stringify(payload),
+            signal: controller.signal,
             timeoutMs: REQUEST_TIMEOUT_MS
           });
         }
@@ -180,6 +191,13 @@ function ProcessingPageContent() {
         persistResultAndNavigate(response, borrowerName);
       } catch (scoringError) {
         if (cancelled) return;
+
+        if (isSignInRequired(scoringError)) {
+          setAgentStatuses(AGENTS.map(() => "pending"));
+          setStatusMessage("Sign in to finish this assessment.");
+          setNeedsSignIn(true);
+          return;
+        }
 
         const canFallbackOffline = fallbackPayload !== null && isLikelyBackendAvailabilityIssue(scoringError);
         if (canFallbackOffline && fallbackPayload) {
@@ -205,6 +223,7 @@ function ProcessingPageContent() {
 
     return () => {
       cancelled = true;
+      controller.abort();
       timers.forEach((timer) => window.clearTimeout(timer));
     };
   }, [attempt, persona, router]);
@@ -240,6 +259,30 @@ function ProcessingPageContent() {
           );
         })}
       </section>
+
+      {backendWaiting ? (
+        <SurfaceTile>
+          <p className="headline text-lg font-bold">Don&apos;t want to wait?</p>
+          <p className="mt-2 text-sm muted">
+            You can see an offline estimate now. It leaves out the trained model, so the live score can differ.
+          </p>
+          <button
+            type="button"
+            className="btn-secondary mt-4 text-sm"
+            onClick={() => scoringRequest.current?.abort()}
+          >
+            Use an offline estimate
+          </button>
+        </SurfaceTile>
+      ) : null}
+
+      {needsSignIn ? (
+        <SignInPrompt
+          title="Sign in to see the score"
+          description="You are signed out or your session has expired. The statement you uploaded is kept in this tab, so scoring continues after you sign in."
+          nextPath="/ai-processing?source=intake"
+        />
+      ) : null}
 
       {error ? (
         <SurfaceTile className="border border-red-500/35 bg-red-500/10">

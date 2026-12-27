@@ -3,16 +3,16 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
-import sqlite3
 import unicodedata
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from secrets import token_urlsafe
-from typing import Any, Generator
+from typing import Any
 
 import bcrypt
+
+from . import database
 
 DEFAULT_SESSION_TTL_SECONDS = int(os.environ.get("SESSION_TTL_SECONDS") or 8 * 60 * 60)
 PASSWORD_RESET_TTL_SECONDS = 60 * 60
@@ -86,46 +86,13 @@ class SessionRecord:
     expires_at_utc: str
 
 
-def _db_path() -> Path:
-    direct = os.environ.get("CREDIBLE_DB_PATH")
-    if direct:
-        return Path(direct)
-
-    url = os.environ.get("DATABASE_URL", "")
-    if url.startswith("sqlite:///"):
-        return Path(url[len("sqlite:///"):])
-
-    return Path(__file__).resolve().parents[1] / "data" / "auth.sqlite3"
-
-
-@contextmanager
-def _get_connection() -> Generator[sqlite3.Connection, None, None]:
-    path = _db_path()
-    if str(path) != ":memory:":
-        path.parent.mkdir(parents=True, exist_ok=True)
-
-    conn = sqlite3.connect(str(path))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
 def init_db() -> None:
     global _initialised
     if _initialised:
         return
 
-    with _get_connection() as conn:
-        conn.executescript(SCHEMA)
+    with database.connect() as conn:
+        conn.create_schema(SCHEMA)
     _initialised = True
 
 
@@ -177,7 +144,7 @@ def validate_password(password: str) -> None:
         raise StorageError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
 
 
-def _memberships(conn: sqlite3.Connection, user_id: str) -> list[dict[str, Any]]:
+def _memberships(conn: database.Connection, user_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
         SELECT m.role, m.created_at_utc, o.org_id, o.name
@@ -200,7 +167,7 @@ def _memberships(conn: sqlite3.Connection, user_id: str) -> list[dict[str, Any]]
     ]
 
 
-def _to_user(conn: sqlite3.Connection, row: sqlite3.Row) -> User:
+def _to_user(conn: database.Connection, row: Mapping[str, Any]) -> User:
     return User(
         user_id=row["user_id"],
         full_name=row["full_name"],
@@ -212,7 +179,7 @@ def _to_user(conn: sqlite3.Connection, row: sqlite3.Row) -> User:
 
 
 def get_user_by_email(email: str) -> User | None:
-    with _get_connection() as conn:
+    with database.connect() as conn:
         row = conn.execute(
             "SELECT * FROM users WHERE lower(work_email) = lower(?)",
             (email.strip(),),
@@ -221,14 +188,14 @@ def get_user_by_email(email: str) -> User | None:
 
 
 def get_user_by_id(user_id: str) -> User | None:
-    with _get_connection() as conn:
+    with database.connect() as conn:
         row = conn.execute(
             "SELECT * FROM users WHERE user_id = ?", (user_id,)
         ).fetchone()
         return None if row is None else _to_user(conn, row)
 
 
-def _org_id(conn: sqlite3.Connection, name: str) -> str:
+def _org_id(conn: database.Connection, name: str) -> str:
     row = conn.execute(
         "SELECT org_id FROM organizations WHERE lower(name) = lower(?)", (name,)
     ).fetchone()
@@ -258,7 +225,7 @@ def create_user(
         raise StorageError("Please provide a valid email address.")
     validate_password(password)
 
-    with _get_connection() as conn:
+    with database.connect() as conn:
         taken = conn.execute(
             "SELECT user_id FROM users WHERE lower(work_email) = lower(?)", (email,)
         ).fetchone()
@@ -293,7 +260,7 @@ def create_session(user_id: str, ttl_seconds: int = DEFAULT_SESSION_TTL_SECONDS)
     token = token_urlsafe(32)
     expires_at = _utc_iso(_utc_now() + timedelta(seconds=ttl_seconds))
 
-    with _get_connection() as conn:
+    with database.connect() as conn:
         conn.execute(
             """
             INSERT INTO sessions (token_hash, user_id, expires_at_utc, created_at_utc)
@@ -310,7 +277,7 @@ def get_session(token: str) -> SessionRecord | None:
         return None
 
     fingerprint = _token_fingerprint(token)
-    with _get_connection() as conn:
+    with database.connect() as conn:
         conn.execute("DELETE FROM sessions WHERE expires_at_utc <= ?", (_utc_iso(),))
         row = conn.execute(
             "SELECT user_id, expires_at_utc FROM sessions WHERE token_hash = ?",
@@ -333,7 +300,7 @@ def get_session(token: str) -> SessionRecord | None:
 def delete_session(token: str) -> None:
     if not token:
         return
-    with _get_connection() as conn:
+    with database.connect() as conn:
         conn.execute(
             "DELETE FROM sessions WHERE token_hash = ?", (_token_fingerprint(token),)
         )
@@ -342,7 +309,7 @@ def delete_session(token: str) -> None:
 def create_password_reset(
     work_email: str, ttl_seconds: int = PASSWORD_RESET_TTL_SECONDS
 ) -> str:
-    with _get_connection() as conn:
+    with database.connect() as conn:
         row = conn.execute(
             "SELECT user_id FROM users WHERE lower(work_email) = lower(?)",
             (work_email.strip(),),
@@ -369,7 +336,7 @@ def create_password_reset(
 
 def discard_password_reset(token: str) -> None:
     """Remove a newly-created reset token when its email cannot be sent."""
-    with _get_connection() as conn:
+    with database.connect() as conn:
         conn.execute(
             "DELETE FROM password_resets WHERE token_hash = ?", (_token_fingerprint(token),)
         )
@@ -381,7 +348,7 @@ def consume_password_reset(token: str, new_password: str) -> bool:
     validate_password(new_password)
 
     fingerprint = _token_fingerprint(token)
-    with _get_connection() as conn:
+    with database.connect() as conn:
         row = conn.execute(
             "SELECT user_id, expires_at_utc FROM password_resets WHERE token_hash = ?",
             (fingerprint,),

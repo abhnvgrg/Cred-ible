@@ -108,7 +108,8 @@ cred-ible/
 ├── frontend/                       # Next.js web application
 │   ├── app/                        # App Router pages and layouts
 │   ├── components/                 # Reusable UI components
-│   └── lib/                        # API client, types and offline scoring
+│   ├── lib/                        # API client, types and offline scoring
+│   └── tests/                      # Vitest suite
 │
 ├── generate_test_statements.py     # Creates synthetic bank statements for testing
 ├── package.json
@@ -188,6 +189,23 @@ The frontend will be live at `http://localhost:3000`.
 
 ---
 
+##  Tests
+
+```bash
+# Frontend, from the repo root
+npm test
+
+# Backend
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
+Set `TEST_DATABASE_URL` to run the backend tests against Postgres instead of SQLite. Use an empty one,
+because the tests create accounts in it. GitHub Actions runs both suites on pull requests to `main`.
+
+---
+
 ##  Model Training
 
 The repository ships with trained models, so training is optional. The training CSV is not kept in the
@@ -250,7 +268,7 @@ Base URL: `http://127.0.0.1:8000`
 
 ### Authentication
 
-Accounts are stored in SQLite with bcrypt-hashed passwords. `/auth/login`
+Accounts are stored in Postgres, or a local SQLite file in development, with bcrypt-hashed passwords. `/auth/login`
 returns a session token valid for 8 hours; send it as `Authorization: Bearer <token>`.
 
 Two roles: `analyst` (default) and `admin`. Registration never grants `admin`
@@ -269,9 +287,12 @@ Retraining overwrites the model artifact that every scoring request reads, so
 Sessions are server-side: the bearer token is an opaque random string and the
 database stores only its SHA-256 fingerprint, so a leaked database file hands
 over no live sessions. Logout, password reset, and role changes therefore take
-effect immediately rather than waiting for a token to expire. Point
-`CREDIBLE_DB_PATH` at persistent storage before deploying (see
-`backend/.env.example`); `/auth/login` is throttled per account.
+effect immediately rather than waiting for a token to expire. 
+`/auth/login` is throttled per account.
+
+**Deploying:** set `DATABASE_URL` to a Postgres database. Without it accounts go to a local SQLite file,
+which hosts such as Render's free plan delete on every restart. The tables are created on startup.
+Accounts in an existing SQLite file are not copied across.
 
 **Password reset** emails a one-time link that expires after 60 minutes. The API never returns or logs
 the token. It needs these settings, and answers `503` until they are all present:
