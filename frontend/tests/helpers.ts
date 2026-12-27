@@ -18,12 +18,17 @@ export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
+/** The path the backend sees, after this site has forwarded the request. */
+function backendPath(input: RequestInfo | URL): string {
+  return new URL(String(input)).pathname.replace(/^\/backend/, "");
+}
+
 type Handler = (path: string, init: RequestInit) => Response | Promise<Response>;
 
 /** Replaces fetch. The backend counts as awake unless the handler answers /health itself. */
 export function mockBackend(handler: Handler) {
   const mock = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
-    const path = new URL(String(input)).pathname;
+    const path = backendPath(input);
     return handler(path, init);
   });
   vi.stubGlobal("fetch", mock);
@@ -31,5 +36,5 @@ export function mockBackend(handler: Handler) {
 }
 
 export function requestsTo(mock: ReturnType<typeof mockBackend>, path: string): number {
-  return mock.mock.calls.filter(([input]) => new URL(String(input)).pathname === path).length;
+  return mock.mock.calls.filter(([input]) => backendPath(input) === path).length;
 }

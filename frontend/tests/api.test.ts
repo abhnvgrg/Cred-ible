@@ -27,6 +27,24 @@ describe("requests", () => {
     expect(authorization).toBe("Bearer abc");
   });
 
+  it("go through this site's own address", async () => {
+    const backend = mockBackend(() => jsonResponse({}));
+    await apiFetch("/marketplace/offers", { query: { score: 700 } });
+    expect(backend.mock.calls.map(([input]) => String(input))).toEqual([
+      `${window.location.origin}/backend/health`,
+      `${window.location.origin}/backend/marketplace/offers?score=700`
+    ]);
+  });
+
+  it("go straight to a backend on this computer", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "http://127.0.0.1:8000");
+    vi.resetModules();
+    ({ apiFetch } = await import("@/lib/api"));
+    const backend = mockBackend(() => jsonResponse({}));
+    await apiFetch("/personas");
+    expect(backend.mock.calls.map(([input]) => String(input))).toEqual(["http://127.0.0.1:8000/personas"]);
+  });
+
   it("reports validation messages", async () => {
     mockBackend((path) =>
       path === "/health" ? healthy() : jsonResponse({ detail: [{ msg: "Too short" }, { msg: "Not an email" }] }, 422)
@@ -49,6 +67,40 @@ describe("requests", () => {
 
     await expect(apiFetch("/auth/login")).rejects.toThrow("Incorrect");
     expect(loadSessionToken()).toBe("test-token");
+  });
+});
+
+describe("a blocked request", () => {
+  const blocked = () => {
+    throw new TypeError("Failed to fetch");
+  };
+
+  it("is explained within seconds when nothing gets through", async () => {
+    vi.useFakeTimers();
+    mockBackend(blocked);
+
+    const outcome = expect(apiFetch("/score")).rejects.toThrow("ad blocker or privacy extension");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await outcome;
+  });
+
+  it("is explained when only that request is blocked", async () => {
+    mockBackend((path) => (path === "/health" ? healthy() : blocked()));
+    await expect(apiFetch("/auth/login")).rejects.toThrow("ad blocker or privacy extension");
+  });
+
+  it("does not end the wait after a brief network drop", async () => {
+    vi.useFakeTimers();
+    let checks = 0;
+    mockBackend((path) => {
+      if (path !== "/health") return jsonResponse({ ok: true });
+      checks += 1;
+      return checks < 3 ? blocked() : healthy();
+    });
+
+    const outcome = expect(apiFetch("/score")).resolves.toEqual({ ok: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await outcome;
   });
 });
 

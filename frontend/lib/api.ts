@@ -1,6 +1,6 @@
 import { clearSessionToken, loadSessionToken } from "./auth";
-import { markBackendAwake, markBackendUnknown, waitForBackend } from "@/lib/backend-status";
-import { API_BASE_URL } from "@/lib/env";
+import { UNREACHABLE_MESSAGE, markBackendAwake, markBackendUnknown, waitForBackend } from "@/lib/backend-status";
+import { backendUrl } from "@/lib/env";
 
 type QueryValue = string | number | boolean | null | undefined;
 
@@ -24,8 +24,7 @@ export function isSignInRequired(error: unknown): boolean {
 }
 
 function buildApiUrl(path: string, query?: Record<string, QueryValue>): string {
-  const normalizedPath = path.startsWith("/") ? path.slice(1) : path;
-  const url = new URL(normalizedPath, `${API_BASE_URL}/`);
+  const url = new URL(backendUrl(path));
 
   if (query) {
     for (const [key, value] of Object.entries(query)) {
@@ -149,6 +148,11 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
 
     if (error instanceof ApiError) {
       throw error;
+    }
+
+    // fetch rejects with a TypeError when the request never got an answer.
+    if (error instanceof TypeError) {
+      throw new Error(`Unable to reach Cred-ible API. ${UNREACHABLE_MESSAGE}`);
     }
 
     if (error instanceof Error) {

@@ -26,4 +26,4 @@ Open the app at `http://localhost:3000`.
 
 Use `frontend/.env.example` to create `frontend/.env.local`.
 
-- `NEXT_PUBLIC_API_BASE_URL` — base URL for the backend API (default: `https://cred-ible.onrender.com`)
+- `NEXT_PUBLIC_API_BASE_URL` — base URL for the backend API (default: `https://cred-ible.onrender.com`). Browsers reach a hosted backend through `/backend` on this site, so ad blockers have less reason to stop the requests. A backend on `localhost` is called directly

@@ -3,6 +3,7 @@
 import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
 import { SignInPrompt } from "@/components/SignInPrompt";
 import { apiFetch, isSignInRequired } from "@/lib/api";
+import { UNREACHABLE_MESSAGE } from "@/lib/backend-status";
 import { loadOfflinePersonaPayload, scoreBorrowerOffline } from "@/lib/offline-score";
 import type { BorrowerSignalInput, ScoreResponse } from "@/lib/scoring";
 import { clearStatementData, loadIntakePayload, saveScoreResult } from "@/lib/scoring";
@@ -206,7 +207,10 @@ function ProcessingPageContent() {
           setStatusMessage("Live API unavailable. Using offline demo scoring...");
           persistResultAndNavigate(fallbackResponse, borrowerName, {
             fallbackUsed: true,
-            fallbackReason: "Live scoring API was unavailable. Offline estimation was used for continuity."
+            fallbackReason:
+              scoringError instanceof Error && scoringError.message.includes(UNREACHABLE_MESSAGE)
+                ? UNREACHABLE_MESSAGE
+                : undefined
           });
           return;
         }
