@@ -1,4 +1,4 @@
-import { loadSessionToken } from "./auth";
+import { clearSessionToken, loadSessionToken } from "./auth";
 import { API_BASE_URL } from "@/lib/env";
 
 type QueryValue = string | number | boolean | null | undefined;
@@ -7,6 +7,20 @@ type ApiRequestInit = RequestInit & {
   query?: Record<string, QueryValue>;
   timeoutMs?: number;
 };
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+export function isSignInRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
 
 function buildApiUrl(path: string, query?: Record<string, QueryValue>): string {
   const normalizedPath = path.startsWith("/") ? path.slice(1) : path;
@@ -94,8 +108,16 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
         }
       }
 
+      // Sign-in itself answers 401 for a wrong password, which says nothing about the stored session.
+      if (response.status === 401 && path !== "/auth/login") {
+        clearSessionToken();
+      }
+
       const clippedDetail = detail.length > 240 ? `${detail.slice(0, 237)}...` : detail;
-      throw new Error(`API request failed (${response.status}): ${clippedDetail || response.statusText}`);
+      throw new ApiError(
+        `API request failed (${response.status}): ${clippedDetail || response.statusText}`,
+        response.status
+      );
     }
 
     if (response.status === 204) {
@@ -113,7 +135,7 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
       throw new Error("Request timed out while contacting Cred-ible API. Please retry.");
     }
 
-    if (error instanceof Error && error.message.startsWith("API request failed")) {
+    if (error instanceof ApiError) {
       throw error;
     }
 

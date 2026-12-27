@@ -4,9 +4,11 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
+import { SignInPrompt } from "@/components/SignInPrompt";
 import { apiFetch } from "@/lib/api";
 import type { BorrowerSignalInput, ParseStatementResult } from "@/lib/scoring";
 import { clearStatementData, saveIntakePayload, saveParsedStatementResult } from "@/lib/scoring";
+import { useSignedIn } from "@/lib/use-signed-in";
 
 type EmploymentTypeUi = "salaried" | "freelance" | "self_employed" | "gig_worker" | "business_owner";
 
@@ -18,6 +20,7 @@ function normalizeEmployment(type: EmploymentTypeUi): BorrowerSignalInput["emplo
 
 export default function IntakePage() {
   const router = useRouter();
+  const signedIn = useSignedIn();
   const [borrowerName, setBorrowerName] = useState("");
   const [employmentType, setEmploymentType] = useState<EmploymentTypeUi>("self_employed");
   const [gstApplicable, setGstApplicable] = useState(false);
@@ -105,7 +108,15 @@ export default function IntakePage() {
         <p className="mt-2 text-sm muted">Tell us a little about the borrower, then upload a recent statement. We only use transaction patterns needed for this assessment.</p>
       </SurfaceCard>
 
-      <form className="space-y-5" onSubmit={submitStatement}>
+      {signedIn === false ? (
+        <SignInPrompt
+          title="Sign in to upload a statement"
+          description="Statements hold financial details, so uploads need an account. You can explore the synthetic demos without one."
+          nextPath="/intake"
+        />
+      ) : null}
+
+      <form className="space-y-5" onSubmit={submitStatement} hidden={!signedIn}>
         <SurfaceTile>
           <h2 className="headline text-xl font-bold">Step 1 — Basic details</h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">

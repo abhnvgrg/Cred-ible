@@ -1,10 +1,10 @@
 "use client";
 
 import { ActionLink, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
-import { saveAuthSession, type AuthSession } from "@/lib/auth";
+import { authLink, safeNextPath, saveAuthSession, type AuthSession } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, Suspense, useState } from "react";
 
 interface LoginFormState {
   email: string;
@@ -16,8 +16,9 @@ const INITIAL_STATE: LoginFormState = {
   password: ""
 };
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
+  const nextPath = useSearchParams().get("next");
   const [form, setForm] = useState<LoginFormState>(INITIAL_STATE);
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,7 +48,7 @@ export default function LoginPage() {
 
       setSuccessMessage(session.message);
       window.setTimeout(() => {
-        router.push("/persona-selection");
+        router.push(safeNextPath(nextPath));
       }, 450);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Unable to sign in.");
@@ -132,7 +133,7 @@ export default function LoginPage() {
           <ActionLink href="/reset-password" variant="ghost" className="text-sm">
             Forgot password?
           </ActionLink>
-          <ActionLink href="/register" variant="secondary" className="text-sm">
+          <ActionLink href={authLink("/register", nextPath)} variant="secondary" className="text-sm">
             Create account
           </ActionLink>
           <ActionLink href="/landing-page" variant="ghost" className="text-sm">
@@ -141,5 +142,13 @@ export default function LoginPage() {
         </div>
       </SurfaceCard>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<SurfaceCard className="mx-auto max-w-xl">Loading...</SurfaceCard>}>
+      <LoginForm />
+    </Suspense>
   );
 }
