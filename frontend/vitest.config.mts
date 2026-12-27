@@ -11,6 +11,7 @@ export default defineConfig({
     // A remote address, so tests cover the wait for a sleeping backend. No test sends real requests.
     env: { NEXT_PUBLIC_API_BASE_URL: "https://api.example.test" },
     restoreMocks: true,
-    unstubGlobals: true
+    unstubGlobals: true,
+    unstubEnvs: true
   }
 });

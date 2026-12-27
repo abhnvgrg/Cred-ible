@@ -70,6 +70,7 @@ export default function ResultPage() {
         <p role="status" className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-slate-200">
           Offline estimate: the scoring service was unreachable, so the trained model was not used. The live score can
           be noticeably lower. Score this borrower again before relying on it.
+          {storedResult.fallbackReason ? ` ${storedResult.fallbackReason}` : null}
         </p>
       ) : null}
 
