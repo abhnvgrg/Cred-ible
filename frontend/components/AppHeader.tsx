@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ThemeToggle } from "./ThemeToggle";
 import { clearSessionToken, loadSessionToken } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
+import { useSignedIn } from "@/lib/use-signed-in";
 
 const links = [
   { href: "/intake", label: "Assess" },
@@ -17,12 +17,7 @@ const links = [
 export function AppHeader() {
   const pathname = usePathname();
   const router = useRouter();
-  const [hasSession, setHasSession] = useState(false);
-
-  // Read after mount, because the server cannot see the browser's session.
-  useEffect(() => {
-    setHasSession(Boolean(loadSessionToken()));
-  }, [pathname]);
+  const signedIn = useSignedIn();
 
   const signOut = async () => {
     const token = loadSessionToken();
@@ -36,7 +31,6 @@ export function AppHeader() {
       // The browser session is cleared even if an expired API session cannot be reached.
     }
     clearSessionToken();
-    setHasSession(false);
     router.push("/");
     router.refresh();
   };
@@ -53,7 +47,7 @@ export function AppHeader() {
         </nav>
         <div className="flex items-center gap-2">
           <ThemeToggle />
-          {hasSession ? <button type="button" onClick={signOut} className="btn-ghost px-3 py-2 text-xs">Sign out</button> : <Link href="/login" className="btn-ghost px-3 py-2 text-xs">Partner login</Link>}
+          {signedIn ? <button type="button" onClick={signOut} className="btn-ghost px-3 py-2 text-xs">Sign out</button> : <Link href="/login" className="btn-ghost px-3 py-2 text-xs">Partner login</Link>}
         </div>
       </div>
       <nav aria-label="Mobile primary" className="flex gap-1 overflow-x-auto px-5 pb-3 md:hidden">

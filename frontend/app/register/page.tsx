@@ -1,10 +1,10 @@
 "use client";
 
 import { ActionLink, SurfaceCard } from "@/components/ui/primitives";
-import { saveAuthSession, type AuthSession } from "@/lib/auth";
+import { authLink, safeNextPath, saveAuthSession, type AuthSession } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { type FormEvent, Suspense, useState } from "react";
 
 interface RegisterFormState {
   full_name: string;
@@ -22,8 +22,9 @@ const INITIAL_STATE: RegisterFormState = {
   confirm_password: ""
 };
 
-export default function RegisterPage() {
+function RegisterForm() {
   const router = useRouter();
+  const nextPath = useSearchParams().get("next");
   const [form, setForm] = useState<RegisterFormState>(INITIAL_STATE);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -53,7 +54,7 @@ export default function RegisterPage() {
         throw new Error("Account created but browser session storage is blocked.");
       }
       setSuccessMessage(session.message);
-      window.setTimeout(() => router.push("/persona-selection"), 450);
+      window.setTimeout(() => router.push(safeNextPath(nextPath)), 450);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Unable to create account.");
     } finally {
@@ -185,7 +186,7 @@ export default function RegisterPage() {
         {successMessage ? <p className="mt-4 text-sm text-emerald-200">{successMessage}</p> : null}
 
         <div className="mt-6 flex flex-wrap gap-3">
-          <ActionLink href="/login" variant="secondary" className="text-sm">
+          <ActionLink href={authLink("/login", nextPath)} variant="secondary" className="text-sm">
             Already have access?
           </ActionLink>
           <ActionLink href="/landing-page" variant="ghost" className="text-sm">
@@ -194,5 +195,13 @@ export default function RegisterPage() {
         </div>
       </SurfaceCard>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<SurfaceCard className="mx-auto max-w-xl">Loading...</SurfaceCard>}>
+      <RegisterForm />
+    </Suspense>
   );
 }
