@@ -108,7 +108,8 @@ cred-ible/
 ├── frontend/                       # Next.js web application
 │   ├── app/                        # App Router pages and layouts
 │   ├── components/                 # Reusable UI components
-│   └── lib/                        # API client, types and offline scoring
+│   ├── lib/                        # API client, types and offline scoring
+│   └── tests/                      # Vitest suite
 │
 ├── generate_test_statements.py     # Creates synthetic bank statements for testing
 ├── package.json
@@ -185,6 +186,23 @@ npm run dev
 ```
 
 The frontend will be live at `http://localhost:3000`.
+
+---
+
+##  Tests
+
+```bash
+# Frontend, from the repo root
+npm test
+
+# Backend
+cd backend
+pip install -r requirements-dev.txt
+pytest
+```
+
+Set `TEST_DATABASE_URL` to run the backend tests against Postgres instead of SQLite. Use an empty one,
+because the tests create accounts in it. GitHub Actions runs both suites on pull requests to `main`.
 
 ---
 
