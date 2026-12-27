@@ -3,14 +3,21 @@ import type {
   BorrowerSignalInput,
   ComplianceAgentOutput,
   ConfidenceLevel,
+  GSTSignal,
+  IncomeProofType,
   ScoreResponse
 } from "@/lib/scoring";
+import { loanBand, riskLevelFromScore, scoreFromInternal } from "@/lib/score-bands";
 
 const CONFIDENCE_WEIGHT: Record<ConfidenceLevel, number> = {
   high: 1,
   medium: 0.7,
   low: 0.4
 };
+
+const COMPONENT_WEIGHTS = { income: 0.4, repayment: 0.4, lifestyle: 0.2 };
+// Neutral value for a signal the applicant's data does not show.
+const UNOBSERVED = 0.5;
 
 const PROHIBITED_SIGNALS = new Set(["religion", "caste", "gender", "political_affiliation"]);
 const OFFLINE_DISCLAIMER =
@@ -163,272 +170,299 @@ const OFFLINE_PERSONA_PAYLOADS: Record<string, BorrowerSignalInput> = {
   }
 };
 
-function clampScore(score: number): number {
-  return Math.max(0, Math.min(100, Math.round(score)));
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
 }
 
-function confidenceFromQuality(dataQuality: number): ConfidenceLevel {
-  if (dataQuality >= 0.75) return "high";
-  if (dataQuality >= 0.45) return "medium";
+function ratio(value: number, target: number): number {
+  return clamp01(value / target);
+}
+
+function inverseRatio(value: number, threshold: number): number {
+  return clamp01(1 - value / threshold);
+}
+
+function trendScore(trendPct: number, worst: number, best: number): number {
+  return clamp01((trendPct - worst) / (best - worst));
+}
+
+function bandScore(value: number, low: number, high: number, hardUpper: number): number {
+  if (value < 0 || value >= hardUpper) return 0;
+  if (value < low) return clamp01(value / low);
+  if (value <= high) return 1;
+  return clamp01(1 - (value - high) / (hardUpper - high));
+}
+
+function toScore(quality: number): number {
+  return Math.round(clamp01(quality) * 100);
+}
+
+function confidenceFromQuality(quality: number): ConfidenceLevel {
+  if (quality >= 0.78) return "high";
+  if (quality >= 0.55) return "medium";
   return "low";
 }
 
-function runIncomeAgent(payload: BorrowerSignalInput): AgentScoreOutput {
-  const { upi, gst, employment } = payload;
-  let score = 40;
-  score += Math.min(20, upi.transaction_frequency_per_month / 12);
-  score += upi.regularity_score * 15;
-  score += upi.merchant_diversity_score * 5;
-  score += employment.income_stability_score * 15;
-  score += Math.min(10, employment.months_in_current_work / 12);
+const INCOME_PROOF_SCORE: Record<IncomeProofType, number> = {
+  salary_slip: 1,
+  bank_statement: 0.95,
+  invoice: 0.9,
+  self_declared: 0.55
+};
 
+function gstQuality(gst: GSTSignal | null): number {
+  if (!gst?.is_applicable) return 0.8;
+  return clamp01(
+    gst.filing_consistency_score * 0.55 +
+      inverseRatio(gst.missed_filings_last_12m, 6) * 0.25 +
+      trendScore(gst.revenue_trend_pct, -20, 20) * 0.2
+  );
+}
+
+function runIncomeAgent({ upi, gst, employment }: BorrowerSignalInput): AgentScoreOutput {
+  const historyScore = ratio(upi.months_of_history, 24);
+  const tenureScore =
+    employment.months_in_current_work === null ? UNOBSERVED : ratio(employment.months_in_current_work, 60);
+  const quality =
+    upi.regularity_score * 0.22 +
+    ratio(upi.transaction_frequency_per_month, 160) * 0.16 +
+    historyScore * 0.1 +
+    upi.merchant_diversity_score * 0.1 +
+    employment.income_stability_score * 0.22 +
+    tenureScore * 0.1 +
+    INCOME_PROOF_SCORE[employment.income_proof_type] * 0.05 +
+    gstQuality(gst) * 0.05;
+
+  let penalties = 0;
   const flags: string[] = [];
   if (upi.monthly_volume_trend_pct < -10) {
-    score -= 6;
+    penalties += Math.min(0.12, Math.abs(upi.monthly_volume_trend_pct + 10) / 120);
     flags.push("UPI transaction volume trend is declining");
   }
   if (employment.income_proof_type === "self_declared") {
-    score -= 8;
+    penalties += 0.08;
     flags.push("Income proof is self-declared");
   }
-  if (gst && gst.is_applicable) {
-    score += gst.filing_consistency_score * 8;
-    score -= gst.missed_filings_last_12m * 2;
-    if (gst.revenue_trend_pct < -10) {
-      score -= 4;
-      flags.push("GST-reported revenue trend is negative");
+  if (gst?.is_applicable) {
+    penalties += Math.min(0.22, gst.missed_filings_last_12m * 0.03);
+    if (gst.missed_filings_last_12m > 0) {
+      flags.push(`${gst.missed_filings_last_12m} missed GST filing(s) in last 12 months`);
+    }
+    if (gst.revenue_trend_pct < -15) {
+      penalties += 0.05;
+      flags.push("GST-reported revenue trend is strongly negative");
     }
   }
 
-  const quality =
-    Math.min(1, upi.months_of_history / 12) * 0.45 +
-    employment.income_stability_score * 0.35 +
-    (employment.income_proof_type !== "self_declared" ? 0.2 : 0.05);
-
+  const finalQuality = clamp01(clamp01(quality) - penalties);
   return {
-    score: clampScore(score),
-    confidence: confidenceFromQuality(quality),
+    score: toScore(finalQuality),
+    confidence: confidenceFromQuality(finalQuality * 0.8 + historyScore * 0.2),
     reasoning:
-      "Income stability was assessed using UPI regularity, work continuity, and available income proof. A stronger and more stable transaction pattern over time improved this score.",
+      "Income stability blends UPI consistency, historical depth, work tenure, income proof quality, and GST behavior when applicable.",
     flags
   };
 }
 
 function runRepaymentAgent(payload: BorrowerSignalInput): AgentScoreOutput {
-  const { rent, utilities, existing_emi_on_time_ratio } = payload;
-  let score = 35;
-  score += rent.on_time_payment_ratio * 35;
-  score += ((utilities.electricity_on_time_ratio + utilities.water_on_time_ratio) / 2) * 20;
-  score += existing_emi_on_time_ratio * 10;
-  score += Math.min(10, rent.tenancy_months / 24);
-  score -= rent.longest_gap_months * 4;
-  score -= rent.late_payments_last_24m * 1.5;
-
-  const flags: string[] = [];
-  if (rent.longest_gap_months >= 2) {
-    flags.push(`Rental payment gap of ${rent.longest_gap_months} month(s) observed`);
-  }
-  if (rent.late_payments_last_24m > 0) {
-    flags.push(`${rent.late_payments_last_24m} late rent payment(s) in 24 months`);
-  }
-  if (existing_emi_on_time_ratio < 0.85) {
-    flags.push("Existing EMI repayment ratio is below preferred threshold");
-  }
+  const { rent, utilities, existing_emi_on_time_ratio: emiRatio } = payload;
+  const utilityRatios = [utilities.electricity_on_time_ratio, utilities.water_on_time_ratio].filter(
+    (value): value is number => value !== null
+  );
+  const utilityScore = utilityRatios.length
+    ? utilityRatios.reduce((sum, value) => sum + value, 0) / utilityRatios.length
+    : UNOBSERVED;
+  const unobservedWeight =
+    (rent ? 0 : 0.58) + (utilityRatios.length ? 0 : 0.22) + (emiRatio === null ? 0.2 : 0);
 
   const quality =
-    rent.on_time_payment_ratio * 0.45 +
-    ((utilities.electricity_on_time_ratio + utilities.water_on_time_ratio) / 2) * 0.35 +
-    Math.min(1, utilities.payment_months_observed / 24) * 0.2;
+    (rent ? rent.on_time_payment_ratio : UNOBSERVED) * 0.36 +
+    utilityScore * 0.22 +
+    (emiRatio ?? UNOBSERVED) * 0.2 +
+    (rent ? ratio(rent.tenancy_months, 36) : UNOBSERVED) * 0.1 +
+    (rent ? inverseRatio(rent.longest_gap_months, 6) : UNOBSERVED) * 0.07 +
+    (rent ? inverseRatio(rent.late_payments_last_24m, 10) : UNOBSERVED) * 0.05;
 
+  let penalties = 0;
+  const flags: string[] = [];
+  if (rent && rent.longest_gap_months >= 2) {
+    penalties += Math.min(0.2, (rent.longest_gap_months - 1) * 0.04);
+    flags.push(`Rental payment gap of ${rent.longest_gap_months} month(s) observed`);
+  }
+  if (rent && rent.late_payments_last_24m > 0) {
+    penalties += Math.min(0.16, rent.late_payments_last_24m * 0.02);
+    flags.push(`${rent.late_payments_last_24m} late rent payment(s) in 24 months`);
+  }
+  if (emiRatio !== null && emiRatio < 0.85) {
+    penalties += Math.min(0.15, (0.85 - emiRatio) * 0.8);
+    flags.push("Existing EMI repayment ratio is below preferred threshold");
+  }
+  if (!rent && !utilityRatios.length && emiRatio === null) {
+    flags.push("No rent, utility or EMI payments were available to assess repayment");
+  }
+
+  const finalQuality = clamp01(clamp01(quality) - penalties);
   return {
-    score: clampScore(score),
-    confidence: confidenceFromQuality(quality),
+    score: toScore(finalQuality),
+    confidence: confidenceFromQuality(
+      finalQuality * 0.75 + ratio(utilities.payment_months_observed, 24) * 0.25 - unobservedWeight * 0.3
+    ),
     reasoning:
-      "Repayment behavior was inferred from rent and utility bill discipline. High on-time payment consistency improved the score, while payment gaps or late events reduced it.",
+      "Repayment behavior is driven by rent timeliness, utility bill discipline, EMI consistency, and payment-gap risk.",
     flags
   };
 }
 
-function runLifestyleAgent(payload: BorrowerSignalInput): AgentScoreOutput {
-  const { mobile, upi } = payload;
-  let score = 45;
-  score += mobile.consistency_score * 20;
-  score += mobile.finance_app_usage_score * 20;
-  score -= mobile.risky_app_usage_score * 25;
-  score += Math.min(10, upi.merchant_diversity_score * 10);
-  score += Math.min(8, mobile.recharge_frequency_per_month * 1.2);
+function runLifestyleAgent({ mobile, upi }: BorrowerSignalInput): AgentScoreOutput {
+  const rechargeScore =
+    mobile.recharge_frequency_per_month === null
+      ? UNOBSERVED
+      : bandScore(mobile.recharge_frequency_per_month, 0.8, 2.5, 8);
+  const dataScore =
+    mobile.monthly_data_usage_gb === null ? UNOBSERVED : bandScore(mobile.monthly_data_usage_gb, 4, 50, 180);
+  const quality =
+    (mobile.consistency_score ?? UNOBSERVED) * 0.25 +
+    (mobile.finance_app_usage_score ?? UNOBSERVED) * 0.2 +
+    (1 - (mobile.risky_app_usage_score ?? UNOBSERVED)) * 0.25 +
+    upi.merchant_diversity_score * 0.15 +
+    rechargeScore * 0.1 +
+    dataScore * 0.05;
 
+  let penalties = 0;
   const flags: string[] = [];
-  if (mobile.risky_app_usage_score > 0.5) {
+  if (mobile.risky_app_usage_score !== null && mobile.risky_app_usage_score > 0.6) {
+    penalties += Math.min(0.2, (mobile.risky_app_usage_score - 0.6) * 0.6);
     flags.push("Elevated risky app usage pattern detected");
   }
-  if (mobile.consistency_score < 0.4) {
+  if (mobile.consistency_score !== null && mobile.consistency_score < 0.4) {
+    penalties += 0.08;
     flags.push("Mobile recharge behavior appears inconsistent");
   }
 
-  const quality =
-    mobile.consistency_score * 0.45 +
-    mobile.finance_app_usage_score * 0.35 +
-    (1 - mobile.risky_app_usage_score) * 0.2;
-
+  const finalQuality = clamp01(clamp01(quality) - penalties);
   return {
-    score: clampScore(score),
-    confidence: confidenceFromQuality(quality),
+    score: toScore(finalQuality),
+    confidence: confidenceFromQuality(finalQuality * 0.8 + ratio(upi.months_of_history, 24) * 0.2),
     reasoning:
-      "Lifestyle risk considered recharge consistency, app usage quality, and spending diversity. Financial app engagement generally improved this score, while risky usage patterns reduced it.",
+      "Lifestyle score evaluates digital consistency, app-risk exposure, spending diversity, and recharge/data usage regularity.",
     flags
   };
 }
 
 function runComplianceAgent(payload: BorrowerSignalInput): ComplianceAgentOutput {
+  const { employment, upi, gst, rent, utilities, mobile, existing_emi_on_time_ratio: emiRatio } = payload;
   const flags: string[] = [];
-  const sensitiveKeys = new Set(
-    Object.keys(payload.declared_attributes).map((key) => key.trim().toLowerCase())
-  );
-  const prohibitedFound = [...sensitiveKeys].filter((key) => PROHIBITED_SIGNALS.has(key)).sort();
+  let severity = 0;
+  const raise = (points: number, flag: string) => {
+    severity += points;
+    flags.push(flag);
+  };
+
+  const prohibitedFound = Object.keys(payload.declared_attributes)
+    .map((key) => key.trim().toLowerCase())
+    .filter((key) => PROHIBITED_SIGNALS.has(key))
+    .sort();
   if (prohibitedFound.length) {
-    flags.push(`Prohibited sensitive attributes present in input: ${prohibitedFound.join(", ")}`);
+    raise(5, `Prohibited sensitive attributes present in input: ${prohibitedFound.join(", ")}`);
   }
-  if (payload.employment.monthly_income_inr > 300000 && payload.upi.average_transaction_value_inr < 200) {
-    flags.push("Declared income appears inconsistent with transaction behavior");
+  if (employment.monthly_income_inr > 200_000 && upi.average_transaction_value_inr < 400) {
+    raise(2, "Declared income appears inconsistent with transaction behavior");
   }
-  if (payload.gst && payload.gst.is_applicable && payload.gst.missed_filings_last_12m >= 4) {
-    flags.push("High GST filing irregularity detected");
+  if (gst?.is_applicable && gst.missed_filings_last_12m >= 4) {
+    raise(2, "High GST filing irregularity detected");
+  } else if (gst?.is_applicable && gst.missed_filings_last_12m >= 2) {
+    raise(1, "Moderate GST filing irregularity detected");
   }
-  if (payload.rent.longest_gap_months >= 4 && payload.utilities.electricity_on_time_ratio < 0.6) {
-    flags.push("Multiple repayment stress indicators detected");
+  const electricityRatio = utilities.electricity_on_time_ratio;
+  if (rent && rent.longest_gap_months >= 4 && electricityRatio !== null && electricityRatio < 0.6) {
+    raise(2, "Multiple repayment stress indicators detected");
+  }
+  if (emiRatio !== null && emiRatio < 0.75) {
+    raise(2, "Severe EMI repayment stress detected");
+  }
+  if (mobile.risky_app_usage_score !== null && mobile.risky_app_usage_score > 0.75) {
+    raise(1, "Very high risky app usage pattern detected");
   }
 
-  const fraudRisk = prohibitedFound.length || flags.length >= 3 ? "high" : flags.length ? "medium" : "low";
   return {
     rbi_compliant: prohibitedFound.length === 0,
-    fraud_risk: fraudRisk,
+    fraud_risk: severity >= 5 ? "high" : severity >= 2 ? "medium" : "low",
     flags,
     notes:
-      "Compliance checks evaluate signal consistency and RBI-sensitive attribute violations. Any sensitive-attribute usage triggers non-compliance."
+      "Compliance checks evaluate RBI-sensitive attribute usage and cross-signal consistency. Higher severity indicates stronger review requirement."
   };
 }
 
-function scaleToCreditBand(score0To100: number): number {
-  const scaled = Math.round(300 + Math.max(0, Math.min(100, score0To100)) * 5.5);
-  return Math.max(300, Math.min(850, scaled));
+function compliancePenalty(compliance: ComplianceAgentOutput): number {
+  let penalty = Math.min(14, compliance.flags.length * 1.8);
+  if (compliance.fraud_risk === "medium") penalty += 8;
+  if (compliance.fraud_risk === "high") penalty += 18;
+  if (!compliance.rbi_compliant) penalty += 10;
+  return Math.min(36, penalty);
 }
 
-function loanLimitFromScore(finalScore: number): string {
-  if (finalScore < 500) return "₹20,000 - ₹50,000";
-  if (finalScore < 650) return "₹50,000 - ₹1,50,000";
-  if (finalScore < 750) return "₹1,50,000 - ₹3,00,000";
-  return "₹3,00,000 - ₹6,00,000";
+function formatInr(value: number): string {
+  return `₹${Math.round(value).toLocaleString("en-IN")}`;
 }
 
-function baseConfidence(scores: AgentScoreOutput[]): ConfidenceLevel {
-  const avgWeight = scores.reduce((sum, score) => sum + CONFIDENCE_WEIGHT[score.confidence], 0) / scores.length;
-  if (avgWeight >= 0.85) return "high";
-  if (avgWeight >= 0.6) return "medium";
+function resolvedConfidence(
+  agents: AgentScoreOutput[],
+  compliance: ComplianceAgentOutput,
+  penalty: number
+): ConfidenceLevel {
+  const scores = agents.map((agent) => agent.score);
+  const spread = Math.max(...scores) - Math.min(...scores);
+  const base = agents.reduce((sum, agent) => sum + CONFIDENCE_WEIGHT[agent.confidence], 0) / agents.length;
+  const value =
+    base - Math.min(0.2, spread / 120) - Math.min(0.25, penalty / 120) - (compliance.rbi_compliant ? 0 : 0.18);
+  if (value >= 0.78) return "high";
+  if (value >= 0.52) return "medium";
   return "low";
 }
 
-function incomeReliability(payload: BorrowerSignalInput, income: AgentScoreOutput): number {
-  const proofBonus = payload.employment.income_proof_type !== "self_declared" ? 0.2 : 0.05;
-  const historyBonus = Math.min(0.25, payload.upi.months_of_history / 48);
-  return CONFIDENCE_WEIGHT[income.confidence] + proofBonus + historyBonus;
-}
-
-function repaymentReliability(payload: BorrowerSignalInput, repayment: AgentScoreOutput): number {
-  const paymentQuality =
-    payload.rent.on_time_payment_ratio * 0.6 +
-    ((payload.utilities.electricity_on_time_ratio + payload.utilities.water_on_time_ratio) / 2) * 0.4;
-  return CONFIDENCE_WEIGHT[repayment.confidence] + paymentQuality * 0.4;
-}
-
-function lifestyleReliability(payload: BorrowerSignalInput, lifestyle: AgentScoreOutput): number {
-  const behaviorQuality =
-    payload.mobile.consistency_score * 0.5 +
-    payload.mobile.finance_app_usage_score * 0.35 +
-    (1 - payload.mobile.risky_app_usage_score) * 0.15;
-  return CONFIDENCE_WEIGHT[lifestyle.confidence] + behaviorQuality * 0.25;
-}
-
+/** Applies the backend's agent rules in the browser. The trained model is not available offline. */
 export function scoreBorrowerOffline(
   payload: BorrowerSignalInput,
   options?: { processingTimeMs?: number }
 ): ScoreResponse {
-  const processingTimeMs = options?.processingTimeMs ?? 900;
   const income = runIncomeAgent(payload);
   const repayment = runRepaymentAgent(payload);
   const lifestyle = runLifestyleAgent(payload);
   const compliance = runComplianceAgent(payload);
-  const scoringAgents = [income, repayment, lifestyle];
 
-  const weightedNumerator = scoringAgents.reduce(
-    (sum, score) => sum + score.score * CONFIDENCE_WEIGHT[score.confidence],
-    0
-  );
-  const weightedDenominator = scoringAgents.reduce((sum, score) => sum + CONFIDENCE_WEIGHT[score.confidence], 0);
-  const weightedAverage = weightedNumerator / Math.max(weightedDenominator, 1e-6);
-
-  const scoreValues = scoringAgents.map((score) => score.score);
-  const spread = Math.max(...scoreValues) - Math.min(...scoreValues);
-  const conflictDetected = spread >= 25;
-  let finalInternal = weightedAverage;
-  let conflictExplanation = `Agent outputs were reasonably aligned (spread ${spread} points), so confidence-weighted averaging was used.`;
-
-  if (conflictDetected) {
-    const reliabilityScores = {
-      income: incomeReliability(payload, income),
-      repayment: repaymentReliability(payload, repayment),
-      lifestyle: lifestyleReliability(payload, lifestyle)
-    };
-    const mostReliableSignal = Object.entries(reliabilityScores).sort((a, b) => b[1] - a[1])[0]?.[0] as
-      | "income"
-      | "repayment"
-      | "lifestyle";
-    const mostReliableScore =
-      mostReliableSignal === "income" ? income.score : mostReliableSignal === "repayment" ? repayment.score : lifestyle.score;
-    finalInternal = weightedAverage * 0.6 + mostReliableScore * 0.4;
-    conflictExplanation = `Agent outputs showed divergence (spread ${spread} points), so the resolver prioritized the ${mostReliableSignal} signal due to stronger reliability indicators.`;
-  }
-
-  let confidence = baseConfidence(scoringAgents);
-  const rbiFlags = [...compliance.flags];
-
-  if (compliance.fraud_risk === "high") {
-    finalInternal -= 15;
-    confidence = "low";
-    rbiFlags.push("High fraud-risk pattern detected");
-  } else if (compliance.fraud_risk === "medium") {
-    finalInternal -= 7;
-  }
-
-  if (!compliance.rbi_compliant) {
-    confidence = "low";
-    rbiFlags.push("Potential RBI non-compliance in submitted attributes");
-  }
-
-  const finalScore = scaleToCreditBand(finalInternal);
+  const contributions = {
+    income: income.score * COMPONENT_WEIGHTS.income,
+    repayment: repayment.score * COMPONENT_WEIGHTS.repayment,
+    lifestyle: lifestyle.score * COMPONENT_WEIGHTS.lifestyle
+  };
+  const weighted = contributions.income + contributions.repayment + contributions.lifestyle;
+  const penalty = compliancePenalty(compliance);
+  const finalScore = scoreFromInternal(weighted - penalty);
+  const band = loanBand(finalScore);
+  const riskFactors = [...compliance.flags, ...repayment.flags, ...income.flags, ...lifestyle.flags];
 
   return {
     final_score: finalScore,
-    confidence,
-    explanation: `Income score is ${income.score}, repayment score is ${repayment.score}, and lifestyle score is ${lifestyle.score}. ${conflictExplanation} ${income.reasoning} ${repayment.reasoning} Overall borrower risk is ${
-      finalScore >= 650 ? "moderate-low" : finalScore >= 550 ? "moderate" : "elevated"
-    }.`,
+    risk_level: riskLevelFromScore(finalScore),
+    confidence: resolvedConfidence([income, repayment, lifestyle], compliance, penalty),
+    explanation:
+      `Income=${income.score}, repayment=${repayment.score}, lifestyle=${lifestyle.score}. ` +
+      `Weighted component score is ${weighted.toFixed(1)}/100 and the compliance penalty is ${penalty.toFixed(1)} points, ` +
+      `giving ${finalScore}. The trained model is not used offline, so the live score can differ.`,
     agent_breakdown: {
       income: income.score,
       repayment: repayment.score,
       lifestyle: lifestyle.score,
-      compliance: compliance.rbi_compliant && compliance.fraud_risk !== "high" ? "pass" : "review"
+      compliance: compliance.rbi_compliant && compliance.fraud_risk === "low" ? "pass" : "review"
     },
-    rbi_flags: rbiFlags,
-    recommended_loan_limit: loanLimitFromScore(finalScore),
-    processing_time_ms: processingTimeMs,
+    component_weights: { ...COMPONENT_WEIGHTS },
+    component_contributions: contributions,
+    rbi_flags: compliance.flags,
+    risk_factors: riskFactors.slice(0, 3),
+    recommended_loan_limit: `${formatInr(band.min)} - ${formatInr(band.max)}`,
+    processing_time_ms: options?.processingTimeMs ?? 900,
     disclaimer: OFFLINE_DISCLAIMER,
-    agent_outputs: {
-      income,
-      repayment,
-      lifestyle,
-      compliance
-    }
+    agent_outputs: { income, repayment, lifestyle, compliance }
   };
 }
 

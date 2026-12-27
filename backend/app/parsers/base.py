@@ -3,7 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
-from io import BytesIO
+from io import BytesIO, StringIO
+import csv
 from pathlib import Path
 import re
 
@@ -42,6 +43,9 @@ HEADER_TOKENS = (
     "txn",
     "transaction",
 )
+
+
+MAX_PREAMBLE_ROWS = 40
 
 
 @dataclass(frozen=True)
@@ -129,17 +133,39 @@ def parse_amount(value: object) -> float | None:
 
 
 def read_csv_bytes(content: bytes) -> pd.DataFrame:
-    for encoding in ("utf-8", "latin-1", "utf-8-sig"):
-        try:
-            frame = pd.read_csv(BytesIO(content), encoding=encoding, dtype=str)
-            frame = frame.dropna(how="all")
-            frame = frame[~frame.apply(lambda r: r.str.strip().eq("").all(), axis=1)]
-            return frame
-        except UnicodeDecodeError:
-            continue
-        except Exception:
-            break
-    raise ParserError("Could not decode the uploaded CSV file.")
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = content.decode("latin-1")
+
+    try:
+        rows = [row for row in csv.reader(StringIO(text)) if any(cell.strip() for cell in row)]
+    except csv.Error as exc:
+        raise ParserError("Could not read the uploaded CSV file.") from exc
+    if not rows:
+        raise ParserError("The uploaded CSV file has no rows.")
+
+    # Bank exports often put account details above the real header row.
+    header_index = max(
+        range(min(len(rows), MAX_PREAMBLE_ROWS)), key=lambda index: _header_score(rows[index])
+    )
+    header = rows[header_index]
+    body = [
+        [cell if cell.strip() else None for cell in (row + [""] * len(header))[: len(header)]]
+        for row in rows[header_index + 1 :]
+    ]
+    return pd.DataFrame(body, columns=header, dtype=object)
+
+
+def _header_score(row: list[str]) -> int:
+    # Header labels are short words; narrations carry digits or run long.
+    return sum(
+        1
+        for cell in row
+        if len(cell) <= 40
+        and not any(char.isdigit() for char in cell)
+        and any(token in cell.lower() for token in HEADER_TOKENS)
+    )
 
 
 def _skip_preamble_rows(rows: list[list[str | None]], max_skip: int = 30) -> list[list[str | None]]:
@@ -187,7 +213,9 @@ def _rows_from_pdf_text(raw_text: str) -> list[dict[str, object]]:
         if not amount_matches:
             continue
 
-        tail_amounts = amount_matches[-3:]
+        # Reference numbers look like amounts; money columns are printed with decimals.
+        with_decimals = [match for match in amount_matches if "." in match.group(0)]
+        tail_amounts = (with_decimals or amount_matches)[-3:]
         narration_end = tail_amounts[0].start()
         narration = remainder[:narration_end].strip(" -|")
         if not narration:
@@ -208,12 +236,17 @@ def _rows_from_pdf_text(raw_text: str) -> list[dict[str, object]]:
             balance_amount = parse_amount(amount_texts[-1])
             if amount_value is None:
                 continue
+            balance = int(round(balance_amount)) if balance_amount is not None else None
             amount_lower = amount_texts[-2].lower()
-            if "dr" in amount_lower or amount_value < 0:
+            previous_balance = parsed_rows[-1]["balance"] if parsed_rows else None
+            fell = (
+                balance is not None and previous_balance is not None and balance < previous_balance
+            )
+            has_marker = "dr" in amount_lower or "cr" in amount_lower or amount_value < 0
+            if "dr" in amount_lower or amount_value < 0 or (fell and not has_marker):
                 debit = abs(amount_value)
             else:
                 credit = abs(amount_value)
-            balance = int(round(balance_amount)) if balance_amount is not None else None
         else:
             amount_value = parse_amount(amount_texts[-1])
             if amount_value is None:
@@ -334,13 +367,10 @@ def find_column(columns: list[str], candidates: list[str]) -> str | None:
     for candidate in candidates:
         if candidate in columns:
             return candidate
+    # Short aliases such as "cr" must match a whole word: "cr" is inside "description".
     for candidate in candidates:
         for column in columns:
-            if candidate in column:
-                return column
-    for candidate in candidates:
-        for column in columns:
-            if column in candidate:
+            if candidate in column.split("_") or (len(candidate) > 3 and candidate in column):
                 return column
     return None
 
@@ -437,6 +467,9 @@ def dataframe_to_transactions(
             "Check that the statement is not password-protected or image-only."
         )
 
+    if parsed_rows[0].date > parsed_rows[-1].date:
+        # Newest-first export: flip it so same-day rows are also in time order.
+        parsed_rows.reverse()
     parsed_rows.sort(key=lambda item: item.date)
     return parsed_rows
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 import random
@@ -10,7 +10,9 @@ from pydantic import ValidationError
 
 from ..auth import get_current_user
 from ..parsers import parse_statement_file
+from ..parsers.audit import audit_statement_transactions
 from ..parsers.base import ParsedTransaction, ParserError
+from ..parsers.evidence import build_borrower_signals
 from ..parsers.signals import derive_signals
 from ..schemas.parse import (
     DataQualityAuditResponse,
@@ -134,17 +136,24 @@ def _append_row(
     debit: int,
     credit: int,
 ) -> None:
-    previous_balance = rows[-1].balance if rows else 20_000
-    balance = max(0, previous_balance + int(credit) - int(debit))
     rows.append(
         TxSeedRow(
             tx_date=datetime(tx_date.year, tx_date.month, tx_date.day),
             narration=narration,
             debit=max(0, int(debit)),
             credit=max(0, int(credit)),
-            balance=int(balance),
+            balance=0,
         )
     )
+
+
+def _with_running_balance(rows: list[TxSeedRow], opening_balance: int = 20_000) -> list[TxSeedRow]:
+    balanced: list[TxSeedRow] = []
+    balance = opening_balance
+    for row in rows:
+        balance += row.credit - row.debit
+        balanced.append(replace(row, balance=balance))
+    return balanced
 
 
 def _generate_raju(rows: list[TxSeedRow], month_anchor: date, rng: random.Random) -> None:
@@ -252,6 +261,7 @@ def _build_persona_transactions(profile: PersonaProfile) -> list[ParsedTransacti
         generator(rows, _month_start(month_offset), rng)
 
     rows.sort(key=lambda item: item.tx_date)
+    rows = _with_running_balance(rows)
     return [
         ParsedTransaction(
             date=row.tx_date,
@@ -265,13 +275,18 @@ def _build_persona_transactions(profile: PersonaProfile) -> list[ParsedTransacti
 
 
 def _build_persona_response(profile: PersonaProfile) -> ParsePersonaSet:
+    transactions = _build_persona_transactions(profile)
     derived = derive_signals(
-        _build_persona_transactions(profile),
+        transactions,
         borrower_name=profile.borrower_name,
     )
-    transactions = _build_persona_transactions(profile)
-    from ..parsers.audit import audit_statement_transactions
-
+    borrower_signals, notes = build_borrower_signals(
+        transactions,
+        derived.signals,
+        borrower_name=profile.borrower_name,
+        employment_type=profile.employment_type,
+        gst_applicable=profile.gst_applicable,
+    )
     audit = audit_statement_transactions(transactions, borrower_name=profile.borrower_name)
     return ParsePersonaSet(
         borrower_name=profile.borrower_name,
@@ -286,7 +301,8 @@ def _build_persona_response(profile: PersonaProfile) -> ParsePersonaSet:
             low_history_warning=derived.low_history_warning,
             income_undetectable=derived.income_undetectable,
             upi_inactive=derived.upi_inactive,
-            parser_warnings=derived.warnings,
+            parser_warnings=[*derived.warnings, *notes],
+            borrower_signals=borrower_signals,
             data_quality_audit=DataQualityAuditResponse(
                 score=audit.score,
                 flags=audit.flags,
@@ -361,6 +377,13 @@ async def parse_statement_endpoint(
             content=content,
             borrower_name=request.borrower_name,
         )
+        borrower_signals, notes = build_borrower_signals(
+            parsed.transactions,
+            parsed.parsed_signals,
+            borrower_name=request.borrower_name,
+            employment_type=request.employment_type,
+            gst_applicable=request.gst_applicable,
+        )
     except ParserError as exc:
         raise HTTPException(
             status_code=422,
@@ -388,7 +411,8 @@ async def parse_statement_endpoint(
         low_history_warning=parsed.low_history_warning,
         income_undetectable=parsed.income_undetectable,
         upi_inactive=parsed.upi_inactive,
-        parser_warnings=parsed.parser_warnings,
+        parser_warnings=[*parsed.parser_warnings, *notes],
+        borrower_signals=borrower_signals,
         data_quality_audit=DataQualityAuditResponse(
             score=parsed.data_quality_audit.score,
             flags=parsed.data_quality_audit.flags,

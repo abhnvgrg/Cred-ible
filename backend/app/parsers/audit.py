@@ -7,6 +7,7 @@ import re
 import pandas as pd
 
 from .base import ParsedTransaction
+from .keywords import compile_keywords
 
 ROUNDING_TOLERANCE_INR = 2
 
@@ -36,9 +37,7 @@ UTILITY_PROVIDER_MAP = {
 MOBILE_PROVIDER_MAP = {
     "jio": "Jio",
     "airtel": "Airtel",
-    " vi ": "Vi",
-    "vi ": "Vi",
-    "vi/": "Vi",
+    "vi": "Vi",
     "bsnl": "BSNL",
 }
 ESSENTIAL_KEYWORDS = (
@@ -55,9 +54,16 @@ ESSENTIAL_KEYWORDS = (
     "medical",
 )
 FOOD_KEYWORDS = ("cafe", "restaurant", "swiggy", "zomato", "eat", "food")
-RENT_KEYWORDS = ("rent", "housing", "nobroker", "magicbricks", "landlord")
+RENT_KEYWORDS = ("rent", "houserent", "housing", "nobroker", "magicbricks", "landlord")
 EMI_KEYWORDS = ("emi", "loan", "nach", "ecs dr", "bajaj", "hdfc ergo", "finance")
 BNPL_KEYWORDS = ("lazypay", "zestmoney", "simpl", "postpe", "slice")
+
+_UTILITY_PROVIDER_PATTERNS = [
+    (compile_keywords([keyword]), info) for keyword, info in UTILITY_PROVIDER_MAP.items()
+]
+_MOBILE_PROVIDER_PATTERNS = [
+    (compile_keywords([keyword]), provider) for keyword, provider in MOBILE_PROVIDER_MAP.items()
+]
 
 
 @dataclass(frozen=True)
@@ -130,7 +136,7 @@ def _to_frame(transactions: list[ParsedTransaction]) -> pd.DataFrame:
     frame = pd.DataFrame(rows)
     if frame.empty:
         return frame
-    frame = frame.dropna(subset=["date"]).sort_values("date")
+    frame = frame.dropna(subset=["date"]).sort_values("date", kind="stable")
     frame["month"] = frame["date"].dt.to_period("M")
     return frame
 
@@ -143,25 +149,16 @@ def _confidence_label(value: float) -> str:
     return "LOW"
 
 
-def _risk_level_from_score(score: int) -> str:
-    if score >= 760:
-        return "LOW"
-    if score >= 620:
-        return "MEDIUM"
-    return "HIGH"
-
-
 def _identify_utility_provider(narration: str) -> tuple[str | None, str | None]:
-    for keyword, info in UTILITY_PROVIDER_MAP.items():
-        if keyword in narration:
+    for pattern, info in _UTILITY_PROVIDER_PATTERNS:
+        if pattern.search(narration):
             return info
     return (None, None)
 
 
 def _identify_mobile_provider(narration: str) -> str | None:
-    padded = f" {narration} "
-    for keyword, provider in MOBILE_PROVIDER_MAP.items():
-        if keyword in padded:
+    for pattern, provider in _MOBILE_PROVIDER_PATTERNS:
+        if pattern.search(narration):
             return provider
     return None
 
@@ -196,9 +193,9 @@ def _balance_track_ranges(balances: list[int]) -> list[str]:
 def _income_type_from_rows(income_rows: pd.DataFrame) -> str:
     if income_rows.empty:
         return "unclear"
-    gig_hits = income_rows["narration"].str.contains("|".join(map(re.escape, GIG_KEYWORDS)), regex=True).sum()
-    salary_hits = income_rows["narration"].str.contains("|".join(map(re.escape, SALARY_KEYWORDS)), regex=True).sum()
-    business_hits = income_rows["narration"].str.contains("|".join(map(re.escape, BUSINESS_KEYWORDS)), regex=True).sum()
+    gig_hits = income_rows["narration"].str.contains(compile_keywords(GIG_KEYWORDS)).sum()
+    salary_hits = income_rows["narration"].str.contains(compile_keywords(SALARY_KEYWORDS)).sum()
+    business_hits = income_rows["narration"].str.contains(compile_keywords(BUSINESS_KEYWORDS)).sum()
     nonzero = [(gig_hits, "gig"), (salary_hits, "salary"), (business_hits, "business")]
     nonzero = [item for item in nonzero if item[0] > 0]
     if len(nonzero) >= 2:
@@ -268,16 +265,6 @@ def _income_score(regularity: str, monthly_avg: float, trend: str, income_days_p
     return max(0, min(100, int(round(base))))
 
 
-def _loan_range_inr(credit_score: int) -> dict[str, int]:
-    if credit_score < 500:
-        return {"min": 20_000, "max": 50_000}
-    if credit_score < 650:
-        return {"min": 50_000, "max": 150_000}
-    if credit_score < 750:
-        return {"min": 150_000, "max": 300_000}
-    return {"min": 300_000, "max": 600_000}
-
-
 def audit_statement_transactions(transactions: list[ParsedTransaction], borrower_name: str) -> StatementAuditResult:
     frame = _to_frame(transactions)
     if frame.empty:
@@ -301,9 +288,10 @@ def audit_statement_transactions(transactions: list[ParsedTransaction], borrower
     failed_balances: list[int] = []
     previous_balance: int | None = None
     for _, row in frame.iterrows():
-        current_balance = row["balance"]
+        current_balance = None if pd.isna(row["balance"]) else int(row["balance"])
         if previous_balance is None or current_balance is None:
-            previous_balance = current_balance if current_balance is not None else previous_balance
+            # Without this row's balance the next row has nothing to be checked against.
+            previous_balance = current_balance
             continue
         balance_checked += 1
         expected = previous_balance + int(row["credit"]) - int(row["debit"])
@@ -359,7 +347,7 @@ def audit_statement_transactions(transactions: list[ParsedTransaction], borrower
         )
 
     direct_rent_rows = debit_rows[
-        debit_rows["narration"].str.contains("|".join(map(re.escape, RENT_KEYWORDS)), regex=True)
+        debit_rows["narration"].str.contains(compile_keywords(RENT_KEYWORDS))
     ]
     rent_payments_found = not direct_rent_rows.empty
     if not rent_payments_found:
@@ -374,8 +362,8 @@ def audit_statement_transactions(transactions: list[ParsedTransaction], borrower
     if multiple_sims:
         flags.append("NOTICE — Multiple mobile providers detected in at least one month.")
 
-    essentials_mask = debit_rows["narration"].str.contains("|".join(map(re.escape, ESSENTIAL_KEYWORDS)), regex=True)
-    food_mask = debit_rows["narration"].str.contains("|".join(map(re.escape, FOOD_KEYWORDS)), regex=True)
+    essentials_mask = debit_rows["narration"].str.contains(compile_keywords(ESSENTIAL_KEYWORDS))
+    food_mask = debit_rows["narration"].str.contains(compile_keywords(FOOD_KEYWORDS))
     discretionary_mask = ~(essentials_mask | food_mask | debit_rows["provider_name"].notna() | debit_rows["mobile_provider"].notna())
     total_spend = float(debit_rows["debit"].sum()) or 1.0
     essentials_spend = float(debit_rows.loc[essentials_mask | debit_rows["provider_name"].notna(), "debit"].sum())
@@ -410,13 +398,13 @@ def audit_statement_transactions(transactions: list[ParsedTransaction], borrower
 
     bill_names = sorted(set(utility_providers))
     emis_found = bool(
-        debit_rows["narration"].str.contains("|".join(map(re.escape, EMI_KEYWORDS + BNPL_KEYWORDS)), regex=True).any()
+        debit_rows["narration"].str.contains(compile_keywords(EMI_KEYWORDS + BNPL_KEYWORDS)).any()
     )
     utility_expected = len(months) if utility_providers else 0
     rent_expected = len(months) if rent_payments_found else 0
     emi_months = (
         debit_rows[
-            debit_rows["narration"].str.contains("|".join(map(re.escape, EMI_KEYWORDS + BNPL_KEYWORDS)), regex=True)
+            debit_rows["narration"].str.contains(compile_keywords(EMI_KEYWORDS + BNPL_KEYWORDS))
         ]["month"].nunique()
         if emis_found
         else 0

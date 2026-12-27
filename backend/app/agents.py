@@ -16,6 +16,8 @@ LLM_TRUE_VALUES = {"1", "true", "yes", "on"}
 DEFAULT_LLM_ENDPOINT = "https://api.openai.com/v1/chat/completions"
 DEFAULT_LLM_MODEL = "gpt-4.1-mini"
 DEFAULT_LLM_TIMEOUT_SECONDS = 14
+# Neutral value for a signal the applicant's data does not show.
+UNOBSERVED = 0.5
 
 
 def _clamp01(value: float) -> float:
@@ -56,6 +58,10 @@ def _band_score(value: float, low: float, high: float, hard_upper: float) -> flo
     return _clamp01(1.0 - ((value - high) / max(hard_upper - high, 1e-6)))
 
 
+def _or_neutral(value: float | None) -> float:
+    return UNOBSERVED if value is None else value
+
+
 def _confidence_from_quality(data_quality: float) -> str:
     if data_quality >= 0.78:
         return "high"
@@ -91,7 +97,11 @@ async def income_stability_agent(payload: BorrowerSignalInput) -> AgentScoreOutp
 
     upi_frequency_score = _ratio(upi.transaction_frequency_per_month, 160)
     upi_history_score = _ratio(upi.months_of_history, 24)
-    work_tenure_score = _ratio(employment.months_in_current_work, 60)
+    work_tenure_score = (
+        UNOBSERVED
+        if employment.months_in_current_work is None
+        else _ratio(employment.months_in_current_work, 60)
+    )
     proof_score = _income_proof_score(employment.income_proof_type)
     gst_score = _gst_quality(gst)
 
@@ -144,15 +154,26 @@ async def repayment_behaviour_agent(payload: BorrowerSignalInput) -> AgentScoreO
     utilities = payload.utilities
     emi_ratio = payload.existing_emi_on_time_ratio
 
-    utility_score = (utilities.electricity_on_time_ratio + utilities.water_on_time_ratio) / 2
-    tenancy_score = _ratio(rent.tenancy_months, 36)
-    gap_score = _inverse_ratio(rent.longest_gap_months, 6)
-    late_payment_score = _inverse_ratio(rent.late_payments_last_24m, 10)
+    utility_ratios = [
+        ratio
+        for ratio in (utilities.electricity_on_time_ratio, utilities.water_on_time_ratio)
+        if ratio is not None
+    ]
+    utility_score = sum(utility_ratios) / len(utility_ratios) if utility_ratios else UNOBSERVED
+    rent_on_time_score = rent.on_time_payment_ratio if rent else UNOBSERVED
+    tenancy_score = _ratio(rent.tenancy_months, 36) if rent else UNOBSERVED
+    gap_score = _inverse_ratio(rent.longest_gap_months, 6) if rent else UNOBSERVED
+    late_payment_score = _inverse_ratio(rent.late_payments_last_24m, 10) if rent else UNOBSERVED
+    unobserved_weight = (
+        (0.0 if rent else 0.58)
+        + (0.0 if utility_ratios else 0.22)
+        + (0.2 if emi_ratio is None else 0.0)
+    )
 
     quality = _clamp01(
-        (rent.on_time_payment_ratio * 0.36)
+        (rent_on_time_score * 0.36)
         + (utility_score * 0.22)
-        + (emi_ratio * 0.2)
+        + (_or_neutral(emi_ratio) * 0.2)
         + (tenancy_score * 0.1)
         + (gap_score * 0.07)
         + (late_payment_score * 0.05)
@@ -160,20 +181,24 @@ async def repayment_behaviour_agent(payload: BorrowerSignalInput) -> AgentScoreO
 
     penalties = 0.0
     flags: list[str] = []
-    if rent.longest_gap_months >= 2:
+    if rent and rent.longest_gap_months >= 2:
         penalties += min(0.2, (rent.longest_gap_months - 1) * 0.04)
         flags.append(f"Rental payment gap of {rent.longest_gap_months} month(s) observed")
-    if rent.late_payments_last_24m > 0:
+    if rent and rent.late_payments_last_24m > 0:
         penalties += min(0.16, rent.late_payments_last_24m * 0.02)
         flags.append(f"{rent.late_payments_last_24m} late rent payment(s) in 24 months")
-    if emi_ratio < 0.85:
+    if emi_ratio is not None and emi_ratio < 0.85:
         penalties += min(0.15, (0.85 - emi_ratio) * 0.8)
         flags.append("Existing EMI repayment ratio is below preferred threshold")
+    if unobserved_weight >= 1:
+        flags.append("No rent, utility or EMI payments were available to assess repayment")
 
     final_quality = _clamp01(quality - penalties)
     score = _clamp_score(final_quality * 100)
     confidence = _confidence_from_quality(
-        (final_quality * 0.75) + (_ratio(utilities.payment_months_observed, 24) * 0.25)
+        (final_quality * 0.75)
+        + (_ratio(utilities.payment_months_observed, 24) * 0.25)
+        - (unobserved_weight * 0.3)
     )
 
     return AgentScoreOutput(
@@ -192,14 +217,14 @@ async def lifestyle_risk_agent(payload: BorrowerSignalInput) -> AgentScoreOutput
     mobile = payload.mobile
     upi = payload.upi
 
-    safe_app_score = 1 - mobile.risky_app_usage_score
-    recharge_regularity_score = _band_score(
+    safe_app_score = 1 - _or_neutral(mobile.risky_app_usage_score)
+    recharge_regularity_score = UNOBSERVED if mobile.recharge_frequency_per_month is None else _band_score(
         mobile.recharge_frequency_per_month,
         low=0.8,
         high=2.5,
         hard_upper=8.0,
     )
-    data_usage_score = _band_score(
+    data_usage_score = UNOBSERVED if mobile.monthly_data_usage_gb is None else _band_score(
         mobile.monthly_data_usage_gb,
         low=4.0,
         high=50.0,
@@ -207,8 +232,8 @@ async def lifestyle_risk_agent(payload: BorrowerSignalInput) -> AgentScoreOutput
     )
 
     quality = _clamp01(
-        (mobile.consistency_score * 0.25)
-        + (mobile.finance_app_usage_score * 0.2)
+        (_or_neutral(mobile.consistency_score) * 0.25)
+        + (_or_neutral(mobile.finance_app_usage_score) * 0.2)
         + (safe_app_score * 0.25)
         + (upi.merchant_diversity_score * 0.15)
         + (recharge_regularity_score * 0.1)
@@ -217,10 +242,10 @@ async def lifestyle_risk_agent(payload: BorrowerSignalInput) -> AgentScoreOutput
 
     penalties = 0.0
     flags: list[str] = []
-    if mobile.risky_app_usage_score > 0.6:
+    if mobile.risky_app_usage_score is not None and mobile.risky_app_usage_score > 0.6:
         penalties += min(0.2, (mobile.risky_app_usage_score - 0.6) * 0.6)
         flags.append("Elevated risky app usage pattern detected")
-    if mobile.consistency_score < 0.4:
+    if mobile.consistency_score is not None and mobile.consistency_score < 0.4:
         penalties += 0.08
         flags.append("Mobile recharge behavior appears inconsistent")
 
@@ -264,15 +289,23 @@ async def compliance_and_fraud_agent(payload: BorrowerSignalInput) -> Compliance
             severity += 1
             flags.append("Moderate GST filing irregularity detected")
 
-    if payload.rent.longest_gap_months >= 4 and payload.utilities.electricity_on_time_ratio < 0.6:
+    electricity_ratio = payload.utilities.electricity_on_time_ratio
+    if (
+        payload.rent
+        and payload.rent.longest_gap_months >= 4
+        and electricity_ratio is not None
+        and electricity_ratio < 0.6
+    ):
         severity += 2
         flags.append("Multiple repayment stress indicators detected")
 
-    if payload.existing_emi_on_time_ratio < 0.75:
+    emi_ratio = payload.existing_emi_on_time_ratio
+    if emi_ratio is not None and emi_ratio < 0.75:
         severity += 2
         flags.append("Severe EMI repayment stress detected")
 
-    if payload.mobile.risky_app_usage_score > 0.75:
+    risky_app_usage = payload.mobile.risky_app_usage_score
+    if risky_app_usage is not None and risky_app_usage > 0.75:
         severity += 1
         flags.append("Very high risky app usage pattern detected")
 
@@ -420,7 +453,8 @@ def _scoring_prompt(agent_name: str, payload: BorrowerSignalInput) -> str:
     serialized_payload = json.dumps(payload.model_dump(mode="json"), ensure_ascii=True)
     return (
         f"You are the {agent_name} specialist in a parallel credit-risk orchestration pipeline for Indian "
-        "credit-invisible borrowers. Score only from the given payload.\n\n"
+        "credit-invisible borrowers. Score only from the given payload. A null value means the signal was not "
+        "observed: treat it as neutral, not as bad behaviour.\n\n"
         "Return strict JSON with keys: score (0-100 integer), confidence (high|medium|low), reasoning (>=10 chars), "
         "flags (array of short strings).\n"
         "Do not add markdown. Do not include extra keys.\n\n"

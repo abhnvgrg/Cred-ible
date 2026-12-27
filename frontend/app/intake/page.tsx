@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
 import type { BorrowerSignalInput, ParseStatementResult } from "@/lib/scoring";
-import { saveIntakePayload, saveParsedStatementResult } from "@/lib/scoring";
+import { clearStatementData, saveIntakePayload, saveParsedStatementResult } from "@/lib/scoring";
 
 type EmploymentTypeUi = "salaried" | "freelance" | "self_employed" | "gig_worker" | "business_owner";
 
@@ -14,80 +14,6 @@ function normalizeEmployment(type: EmploymentTypeUi): BorrowerSignalInput["emplo
   if (type === "salaried") return "salaried";
   if (type === "freelance") return "freelance";
   return "self_employed";
-}
-
-function toRatio(percentage: number): number {
-  return Math.max(0, Math.min(1, percentage / 100));
-}
-
-function buildBorrowerPayloadFromParsed(
-  parsed: ParseStatementResult["parsed_signals"],
-  borrowerName: string,
-  employmentType: EmploymentTypeUi,
-  gstApplicable: boolean
-): BorrowerSignalInput {
-  const utilityRatio = toRatio(parsed.utility_bill_ontime_pct);
-  const rentOnTime = Math.max(0.5, Math.min(0.99, utilityRatio * 0.92));
-  const monthlyIncome = Math.max(0, Math.round(parsed.monthly_income_inr));
-  const monthsHistory = Math.max(1, Math.round(parsed.months_of_history));
-  const gstSignal = gstApplicable
-    ? {
-        filing_frequency: "monthly" as const,
-        filing_consistency_score: Math.max(0, Math.min(1, utilityRatio)),
-        missed_filings_last_12m: utilityRatio < 0.7 ? 2 : utilityRatio < 0.85 ? 1 : 0,
-        revenue_trend_pct: parsed.monthly_volume_trend_pct,
-        is_applicable: true
-      }
-    : {
-        filing_frequency: "not_applicable" as const,
-        filing_consistency_score: 0,
-        missed_filings_last_12m: 0,
-        revenue_trend_pct: 0,
-        is_applicable: false
-      };
-
-  return {
-    borrower_name: borrowerName,
-    upi: {
-      transaction_frequency_per_month: Math.max(0, Math.round(parsed.upi_monthly_txn_count)),
-      average_transaction_value_inr: Math.max(0, parsed.upi_avg_txn_value),
-      merchant_diversity_score: Math.max(0, Math.min(1, parsed.merchant_diversity_score)),
-      regularity_score: Math.max(0, Math.min(1, parsed.regularity_score)),
-      months_of_history: monthsHistory,
-      monthly_volume_trend_pct: parsed.monthly_volume_trend_pct
-    },
-    gst: gstSignal,
-    rent: {
-      rent_amount_inr: Math.max(0, Math.round(monthlyIncome * 0.22)),
-      on_time_payment_ratio: rentOnTime,
-      late_payments_last_24m: rentOnTime < 0.8 ? 3 : rentOnTime < 0.9 ? 1 : 0,
-      tenancy_months: Math.max(3, Math.min(120, monthsHistory)),
-      longest_gap_months: parsed.regularity_score < 0.4 ? 2 : 0
-    },
-    mobile: {
-      recharge_frequency_per_month: Math.max(0, parsed.mobile_recharge_freq),
-      average_recharge_value_inr: Math.max(149, Math.round(parsed.upi_avg_txn_value * 0.45)),
-      consistency_score: Math.max(0, Math.min(1, parsed.recharge_consistency_score)),
-      finance_app_usage_score: Math.max(0.35, Math.min(0.95, parsed.merchant_diversity_score + 0.2)),
-      risky_app_usage_score: Math.max(0.05, Math.min(0.6, 1 - parsed.regularity_score)),
-      monthly_data_usage_gb: Math.max(8, Math.round(parsed.mobile_recharge_freq * 8))
-    },
-    utilities: {
-      electricity_on_time_ratio: utilityRatio,
-      water_on_time_ratio: Math.max(0, Math.min(1, utilityRatio * 0.96)),
-      average_monthly_total_inr: Math.max(300, Math.round(monthlyIncome * 0.06)),
-      payment_months_observed: monthsHistory
-    },
-    employment: {
-      employment_type: normalizeEmployment(employmentType),
-      monthly_income_inr: monthlyIncome,
-      income_stability_score: Math.max(0, Math.min(1, parsed.income_stability_score)),
-      months_in_current_work: monthsHistory,
-      income_proof_type: "bank_statement"
-    },
-    existing_emi_on_time_ratio: Math.max(0, Math.min(1, 1 - parsed.debt_to_income_ratio * 0.35)),
-    declared_attributes: {}
-  };
 }
 
 export default function IntakePage() {
@@ -133,13 +59,8 @@ export default function IntakePage() {
         timeoutMs: 30000
       });
 
-      const payload = buildBorrowerPayloadFromParsed(
-        parsed.parsed_signals,
-        borrowerName.trim(),
-        employmentType,
-        gstApplicable
-      );
-      const wasSaved = saveIntakePayload(payload);
+      clearStatementData();
+      const wasSaved = saveIntakePayload(parsed.borrower_signals);
       if (!wasSaved) {
         setError("Unable to cache parsed intake in this browser.");
         return;

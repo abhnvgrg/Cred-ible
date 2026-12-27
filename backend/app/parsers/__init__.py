@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .audit import StatementAuditResult, audit_statement_transactions
 from .detector import ParseDetectionResult, parse_statement_transactions
+from .base import ParsedTransaction
 from .signals import DerivedSignalResult, derive_signals
 
 
@@ -18,6 +19,7 @@ class StatementParseResult:
     parsed_signals: dict[str, int | float]
     parser_warnings: list[str]
     data_quality_audit: StatementAuditResult
+    transactions: list[ParsedTransaction]
 
 
 def parse_statement_file(filename: str, content: bytes, borrower_name: str) -> StatementParseResult:
@@ -45,6 +47,7 @@ def parse_statement_file(filename: str, content: bytes, borrower_name: str) -> S
         parsed_signals=derived.signals,
         parser_warnings=warnings,
         data_quality_audit=audit,
+        transactions=detection.transactions,
     )
 
 

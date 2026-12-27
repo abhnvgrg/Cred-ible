@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import { SurfaceTile } from "@/components/ui/primitives";
 import type { ScoreResponse } from "@/lib/scoring";
 
@@ -96,9 +98,12 @@ export function ScoreInsights({ response }: { response: ScoreResponse }) {
           <p className="text-sm text-slate-300 font-medium leading-relaxed">{deriveReasoningSnippet(response.explanation)}</p>
         </div>
 
-        <button className="w-full py-3 rounded-lg bg-indigo-400 text-white font-bold text-sm hover:bg-indigo-500 transition-colors">
-          Apply Now
-        </button>
+        <Link
+          href="/loan-marketplace"
+          className="block w-full py-3 rounded-lg bg-indigo-400 text-center text-[#fff] font-bold text-sm hover:bg-indigo-500 transition-colors"
+        >
+          View matched offers
+        </Link>
       </SurfaceTile>
     </>
   );

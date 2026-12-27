@@ -2,7 +2,7 @@
 
 import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
 import { apiFetch } from "@/lib/api";
-import { loadParsedStatementResult, loadScoreResult } from "@/lib/scoring";
+import { SIMULATION_RESULT_KEY, loadParsedStatementResult, loadScoreResult, type ComplianceStatus } from "@/lib/scoring";
 import {
   buildSimulationAnalysis,
   type SimulationAnalysisJson,
@@ -15,10 +15,18 @@ interface WhatIfRequest {
   income_shift: number;
   compliance_boost: number;
   debt_reduction: number;
+  base_income_score?: number;
+  base_repayment_score?: number;
+  base_lifestyle_score?: number;
+  compliance_status?: ComplianceStatus;
+  rbi_flags_count?: number;
 }
+
+type BaselineDetail = Omit<WhatIfRequest, "base_score" | "income_shift" | "compliance_boost" | "debt_reduction">;
 
 export default function WhatIfPage() {
   const [baseScore, setBaseScore] = useState(670);
+  const [baselineDetail, setBaselineDetail] = useState<BaselineDetail>({});
   const [incomeShift, setIncomeShift] = useState(12);
   const [complianceBoost, setComplianceBoost] = useState(8);
   const [debtReduction, setDebtReduction] = useState(9);
@@ -31,7 +39,15 @@ export default function WhatIfPage() {
   useEffect(() => {
     const existingResult = loadScoreResult();
     if (existingResult) {
-      setBaseScore(existingResult.response.final_score);
+      const { final_score, agent_breakdown, rbi_flags } = existingResult.response;
+      setBaseScore(final_score);
+      setBaselineDetail({
+        base_income_score: agent_breakdown.income,
+        base_repayment_score: agent_breakdown.repayment,
+        base_lifestyle_score: agent_breakdown.lifestyle,
+        compliance_status: agent_breakdown.compliance,
+        rbi_flags_count: rbi_flags.length
+      });
     }
   }, []);
 
@@ -40,9 +56,10 @@ export default function WhatIfPage() {
       base_score: baseScore,
       income_shift: incomeShift,
       compliance_boost: complianceBoost,
-      debt_reduction: debtReduction
+      debt_reduction: debtReduction,
+      ...baselineDetail
     }),
-    [baseScore, complianceBoost, debtReduction, incomeShift]
+    [baseScore, baselineDetail, complianceBoost, debtReduction, incomeShift]
   );
 
   useEffect(() => {
@@ -65,7 +82,7 @@ export default function WhatIfPage() {
             setAnalysis(nextAnalysis.json);
             setAnalysisSummary(nextAnalysis.summary);
             if (typeof window !== "undefined") {
-              window.sessionStorage.setItem("cred-ible:simulation-result:v1", JSON.stringify(response));
+              window.sessionStorage.setItem(SIMULATION_RESULT_KEY, JSON.stringify(response));
             }
           } else {
             setAnalysis(null);

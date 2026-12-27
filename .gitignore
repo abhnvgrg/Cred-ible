@@ -21,6 +21,7 @@ coverage/
 # Local env files
 .env
 .env.*
+!.env.example
 frontend/.env.local
 backend/.env.local
 

@@ -1,11 +1,18 @@
 import { SurfaceTile } from "@/components/ui/primitives";
 import type { ScoreResponse } from "@/lib/scoring";
+import { riskLevelFromScore } from "@/lib/score-bands";
 
 export function FinancialFootprint({ response }: { response: ScoreResponse }) {
   const metrics = [
     { label: "Final score", value: `${response.final_score}/900` },
-    { label: "Risk level", value: response.risk_level ?? (response.final_score >= 760 ? "low" : response.final_score >= 620 ? "medium" : "high") },
+    { label: "Risk level", value: response.risk_level ?? riskLevelFromScore(response.final_score) },
     { label: "Confidence", value: response.confidence },
+    {
+      label: "Trained model score",
+      value: response.model_assessment
+        ? `${response.model_assessment.score} (${Math.round((response.model_weight ?? 0) * 100)}% share)`
+        : "Not used"
+    },
     { label: "Processing time", value: `${response.processing_time_ms} ms` },
     { label: "RBI flags", value: String(response.rbi_flags.length) },
     { label: "Compliance", value: response.agent_breakdown.compliance }

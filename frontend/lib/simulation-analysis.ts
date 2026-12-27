@@ -3,6 +3,7 @@ import type {
   ParseStatementResult,
   StoredScoreResult,
 } from "@/lib/scoring";
+import { loanBand } from "@/lib/score-bands";
 
 export type WhatIfSimulationResponse = {
   base_score: number;
@@ -105,13 +106,6 @@ function clip(value: number, lower: number, upper: number): number {
 
 function internalScoreFromCredit(score: number): number {
   return Math.round(((score - 300) / 6) * 10) / 10;
-}
-
-function recommendedLoanRange(score: number): { min: number; max: number } {
-  if (score < 500) return { min: 20_000, max: 50_000 };
-  if (score < 650) return { min: 50_000, max: 150_000 };
-  if (score < 750) return { min: 150_000, max: 300_000 };
-  return { min: 300_000, max: 600_000 };
 }
 
 function compliancePenalty(audit: DataQualityAuditResult): number {
@@ -260,7 +254,7 @@ export function buildSimulationAnalysis(
       risk_level: toUpperRisk(simulation.projected_risk_level),
       confidence: finalConfidence,
       compliance_penalty: penalty,
-      recommended_loan_range_inr: recommendedLoanRange(simulation.projected_score),
+      recommended_loan_range_inr: loanBand(simulation.projected_score),
       positive_factors: positiveFactors,
       risk_factors: riskFactors,
       lender_notes: "",

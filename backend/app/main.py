@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -34,6 +35,7 @@ from .ml_model import (
     resolve_dataset_key,
     train_model,
 )
+from .score_model import assess as assess_with_model
 from .routes.parse import router as parse_router
 from .routes.score import router as score_router
 from .resolver import resolve_scores
@@ -145,7 +147,10 @@ async def score_borrower(
     _: dict = Depends(get_current_user),
 ) -> ScoreResponse:
     started = time.perf_counter()
-    agent_outputs = await run_all_agents(payload)
+    agent_outputs, model_assessment = await asyncio.gather(
+        run_all_agents(payload),
+        asyncio.to_thread(assess_with_model, payload),
+    )
     processing_time_ms = int((time.perf_counter() - started) * 1000)
 
     return resolve_scores(
@@ -155,6 +160,7 @@ async def score_borrower(
         lifestyle=agent_outputs["lifestyle"],
         compliance=agent_outputs["compliance"],
         processing_time_ms=processing_time_ms,
+        model_assessment=model_assessment,
     )
 
 

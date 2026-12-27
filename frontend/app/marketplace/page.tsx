@@ -81,8 +81,8 @@ export default function MarketplacePage() {
         <span className="eyebrow">Loan marketplace</span>
         <h1 className="headline mt-4 text-4xl font-extrabold">Matched lending opportunities</h1>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed muted">
-          Offers are ranked by Cred-ible signal confidence and eligibility compatibility across lender partner
-          policy profiles.
+          Illustrative offers from sample lenders, filtered and ranked by the borrower&apos;s score band. These are not
+          live loan products.
         </p>
       </SurfaceCard>
 
@@ -103,6 +103,12 @@ export default function MarketplacePage() {
 
       {isLoading ? <SurfaceCard className="text-sm muted">Loading lender offers...</SurfaceCard> : null}
       {errorMessage ? <SurfaceCard className="text-sm text-red-200">{errorMessage}</SurfaceCard> : null}
+
+      {data && !offers.length && !isLoading ? (
+        <SurfaceCard className="text-sm muted">
+          No sample lender covers this score band yet. Use the what-if simulator to see what would raise the score.
+        </SurfaceCard>
+      ) : null}
 
       <section className="space-y-4">
         {offers.map((offer) => (

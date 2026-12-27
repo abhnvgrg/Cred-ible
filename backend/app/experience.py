@@ -15,10 +15,12 @@ from .schemas import (
     WhatIfRequest,
     WhatIfResponse,
 )
+from .score_bands import clamp_score, internal_from_score, loan_band, risk_level, score_from_internal
 
 WHAT_IF_DISCLAIMER = "This score is indicative and not a guarantee of creditworthiness."
 MARKETPLACE_DISCLAIMER = (
-    "Marketplace suggestions are indicative references and do not constitute sanctioned credit."
+    "Lenders and offers shown are illustrative samples matched to the score band. "
+    "They are not live products and do not constitute sanctioned credit."
 )
 
 
@@ -36,20 +38,8 @@ def _primary_workspace(user: dict) -> tuple[str, str]:
     return primary.get("name", ""), primary.get("role", "analyst")
 
 
-def _clamp_score(value: float) -> int:
-    return max(300, min(850, int(round(value))))
-
-
 def _clamp_component(value: float) -> int:
     return max(0, min(100, int(round(value))))
-
-
-def _internal_from_score(score: int) -> float:
-    return max(0.0, min(100.0, (score - 300) / (850 - 300)))
-
-
-def _score_from_internal(value: float) -> int:
-    return _clamp_score(300 + (max(0.0, min(100.0, value)) * (850 - 300) / 100))
 
 
 def _component_internal(income: int, repayment: int, lifestyle: int) -> float:
@@ -73,7 +63,7 @@ def _derive_base_breakdown(payload: WhatIfRequest) -> tuple[int, int, int]:
             _clamp_component(payload.base_lifestyle_score or 0),
         )
 
-    internal_score = _internal_from_score(payload.base_score)
+    internal_score = internal_from_score(payload.base_score)
     baseline_component = _clamp_component(internal_score)
     return (baseline_component, baseline_component, baseline_component)
 
@@ -121,14 +111,6 @@ def _shift_gain(shift: int, base_component: int, max_gain: float) -> float:
     return max_gain * normalized_shift * (0.4 + (0.6 * headroom))
 
 
-def _risk_level_from_score(score: int) -> str:
-    if score >= 760:
-        return "low"
-    if score >= 620:
-        return "medium"
-    return "high"
-
-
 def run_what_if_simulation(payload: WhatIfRequest) -> WhatIfResponse:
     started = time.perf_counter()
     base_income, base_repayment, base_lifestyle = _derive_base_breakdown(payload)
@@ -157,17 +139,17 @@ def run_what_if_simulation(payload: WhatIfRequest) -> WhatIfResponse:
     projected_model_internal = (
         _component_internal(projected_income, projected_repayment, projected_lifestyle) - projected_penalty
     )
-    alignment = _internal_from_score(payload.base_score) - base_model_internal
+    alignment = internal_from_score(payload.base_score) - base_model_internal
     projected_internal = projected_model_internal + alignment
-    projected_score = _score_from_internal(projected_internal)
+    projected_score = score_from_internal(projected_internal)
 
     if payload.income_shift == 0 and payload.compliance_boost == 0 and payload.debt_reduction == 0:
         projected_score = payload.base_score
 
     delta = projected_score - payload.base_score
     confidence = _scenario_confidence(payload, base_breakdown_was_derived, baseline_penalty=base_penalty)
-    base_risk = _risk_level_from_score(payload.base_score)
-    projected_risk = _risk_level_from_score(projected_score)
+    base_risk = risk_level(payload.base_score)
+    projected_risk = risk_level(projected_score)
 
     component_impacts = {
         "income": projected_income - base_income,
@@ -236,24 +218,24 @@ def run_what_if_simulation(payload: WhatIfRequest) -> WhatIfResponse:
 
 
 def _risk_rate_adjustment(score: int) -> float:
-    if score >= 780:
+    if score >= 825:
         return -1.6
-    if score >= 720:
+    if score >= 760:
         return -0.8
-    if score >= 650:
+    if score >= 680:
         return 0.0
-    if score >= 580:
+    if score >= 605:
         return 1.4
     return 2.8
 
 
 def _match(score: int, base: int, index: int) -> int:
-    adjusted = base + round((score - 700) / 22) - index
+    adjusted = base + round((score - 735) / 24) - index
     return max(55, min(99, adjusted))
 
 
 def get_marketplace_offers(score: int, user: storage.User | dict[str, Any] | None = None) -> MarketplaceResponse:
-    normalized_score = _clamp_score(score)
+    normalized_score = clamp_score(score)
     rate_shift = _risk_rate_adjustment(normalized_score)
 
     if user is None:
@@ -265,6 +247,7 @@ def get_marketplace_offers(score: int, user: storage.User | dict[str, Any] | Non
     base_offers = [
         {
             "lender": "SwiftBank",
+            "min_score": 620,
             "product_type": "Working capital",
             "eligible_amount_inr": 500_000,
             "indicative_rate_apr": 10.5,
@@ -275,6 +258,7 @@ def get_marketplace_offers(score: int, user: storage.User | dict[str, Any] | Non
         },
         {
             "lender": "Apex Capital",
+            "min_score": 720,
             "product_type": "Business expansion",
             "eligible_amount_inr": 1_250_000,
             "indicative_rate_apr": 11.2,
@@ -285,6 +269,7 @@ def get_marketplace_offers(score: int, user: storage.User | dict[str, Any] | Non
         },
         {
             "lender": "NeoLend",
+            "min_score": 560,
             "product_type": "Personal loan",
             "eligible_amount_inr": 375_000,
             "indicative_rate_apr": 9.9,
@@ -296,13 +281,15 @@ def get_marketplace_offers(score: int, user: storage.User | dict[str, Any] | Non
     ]
 
     offers = []
+    amount_cap = loan_band(normalized_score)[1]
     for idx, offer in enumerate(base_offers):
+        if normalized_score < offer["min_score"]:
+            continue
+        scaled_amount = int(round(offer["eligible_amount_inr"] * (0.72 + (normalized_score / 1000))))
         marketplace_offer = MarketplaceOffer(
             lender=offer["lender"],
             product_type=offer["product_type"],
-            eligible_amount_inr=max(
-                20_000, int(round(offer["eligible_amount_inr"] * (0.72 + (normalized_score / 1000))))
-            ),
+            eligible_amount_inr=min(amount_cap, max(20_000, scaled_amount)),
             indicative_rate_apr=round(
                 max(7.0, min(36.0, offer["indicative_rate_apr"] + rate_shift)),
                 2,
@@ -318,7 +305,7 @@ def get_marketplace_offers(score: int, user: storage.User | dict[str, Any] | Non
 
     offers.sort(key=lambda item: item.ai_match_pct, reverse=True)
 
-    confidence: ConfidenceLevel = "high" if normalized_score >= 700 else "medium" if normalized_score >= 580 else "low"
+    confidence: ConfidenceLevel = "high" if normalized_score >= 735 else "medium" if normalized_score >= 605 else "low"
 
     return MarketplaceResponse(
         score_used=normalized_score,
