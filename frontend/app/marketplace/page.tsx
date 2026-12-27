@@ -81,8 +81,7 @@ export default function MarketplacePage() {
         <span className="eyebrow">Loan marketplace</span>
         <h1 className="headline mt-4 text-4xl font-extrabold">Matched lending opportunities</h1>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed muted">
-          Illustrative offers from sample lenders, filtered and ranked by the borrower&apos;s score band. These are not
-          live loan products.
+          These are illustrative product matches generated from the assessment score. They are not live lender offers or credit approval.
         </p>
       </SurfaceCard>
 
@@ -124,7 +123,7 @@ export default function MarketplacePage() {
               </div>
               <Metric label="Eligible amount" value={formatInr(offer.eligible_amount_inr)} />
               <Metric label="Indicative rate" value={`${offer.indicative_rate_apr.toFixed(2)}% p.a.`} />
-              <Metric label="AI match" value={`${offer.ai_match_pct}%`} valueClassName="text-primary" />
+              <Metric label="Fit indicator" value={`${offer.ai_match_pct}%`} valueClassName="text-primary" />
               <ActionLink href="/ai-processing" className="text-sm">
                 Apply path
               </ActionLink>

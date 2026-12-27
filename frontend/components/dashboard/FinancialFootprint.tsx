@@ -20,7 +20,7 @@ export function FinancialFootprint({ response }: { response: ScoreResponse }) {
 
   return (
     <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-6">
-      <h3 className="font-bold text-white mb-6">Financial Footprint</h3>
+      <h3 className="font-bold text-white mb-6">Assessment summary</h3>
       <div className="grid gap-3 sm:grid-cols-2">
         {metrics.map((metric) => (
           <div key={metric.label} className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/50">

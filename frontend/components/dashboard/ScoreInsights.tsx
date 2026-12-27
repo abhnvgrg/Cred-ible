@@ -94,15 +94,12 @@ export function ScoreInsights({ response }: { response: ScoreResponse }) {
         <p className="text-4xl font-extrabold text-purple-400 mb-6">{response.recommended_loan_limit}</p>
 
         <div className="bg-black/30 p-4 rounded-xl mb-6 flex-1">
-          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">AI Reasoning</p>
+          <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">How we calculated it</p>
           <p className="text-sm text-slate-300 font-medium leading-relaxed">{deriveReasoningSnippet(response.explanation)}</p>
         </div>
 
-        <Link
-          href="/loan-marketplace"
-          className="block w-full py-3 rounded-lg bg-indigo-400 text-center text-[#fff] font-bold text-sm hover:bg-indigo-500 transition-colors"
-        >
-          View matched offers
+        <Link href="/marketplace" className="block w-full py-3 rounded-lg bg-indigo-400 text-[#fff] font-bold text-sm hover:bg-indigo-500 transition-colors text-center">
+          View suitable loan options
         </Link>
       </SurfaceTile>
     </>

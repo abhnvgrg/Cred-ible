@@ -129,6 +129,9 @@ export default function LoginPage() {
         {errorMessage ? <p className="mt-4 text-sm text-red-200">{errorMessage}</p> : null}
         {successMessage ? <p className="mt-4 text-sm text-emerald-200">{successMessage}</p> : null}
         <div className="mt-6 flex flex-wrap gap-3">
+          <ActionLink href="/reset-password" variant="ghost" className="text-sm">
+            Forgot password?
+          </ActionLink>
           <ActionLink href="/register" variant="secondary" className="text-sm">
             Create account
           </ActionLink>

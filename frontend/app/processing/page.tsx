@@ -11,10 +11,10 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 type AgentStatus = "pending" | "running" | "done" | "error";
 
 const AGENTS = [
-  { key: "income", label: "Income Agent", detail: "Evaluating cashflow and earnings stability" },
-  { key: "repayment", label: "Repayment Agent", detail: "Reviewing rent + utility repayment habits" },
-  { key: "lifestyle", label: "Lifestyle Agent", detail: "Assessing behavioral consistency from mobile signals" },
-  { key: "compliance", label: "Compliance Agent", detail: "Running RBI checks and fraud-risk controls" }
+  { key: "income", label: "Income stability", detail: "Reviewing cash flow and earnings regularity" },
+  { key: "repayment", label: "Payment history", detail: "Reviewing rent, utility, and EMI payment patterns" },
+  { key: "lifestyle", label: "Digital consistency", detail: "Reviewing supporting mobile and transaction consistency" },
+  { key: "compliance", label: "Data-quality checks", detail: "Checking for gaps and review flags" }
 ];
 
 const MIN_DURATION_MS = 3200;
@@ -74,7 +74,7 @@ function ProcessingPageContent() {
   const backLink = useMemo(() => getBackLink(persona, source), [persona, source]);
 
   const [agentStatuses, setAgentStatuses] = useState<AgentStatus[]>(AGENTS.map(() => "pending"));
-  const [statusMessage, setStatusMessage] = useState("Preparing parallel scoring workflow...");
+  const [statusMessage, setStatusMessage] = useState("Preparing your assessment...");
   const [error, setError] = useState<string | null>(null);
   const [missingPayload, setMissingPayload] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -137,7 +137,7 @@ function ProcessingPageContent() {
           fallbackPayload = loadOfflinePersonaPayload(persona);
           borrowerName = fallbackPayload?.borrower_name ?? toDisplayName(persona);
           setAgentStatuses(AGENTS.map(() => "running"));
-          setStatusMessage("Running income, repayment, lifestyle, and compliance agents in parallel...");
+          setStatusMessage("Reviewing income, payment, digital-consistency, and data-quality signals...");
           response = await apiFetch<ScoreResponse>(`/score/demo/${encodeURIComponent(persona)}`, {
             method: "POST",
             timeoutMs: REQUEST_TIMEOUT_MS
@@ -158,7 +158,7 @@ function ProcessingPageContent() {
           fallbackPayload = payload;
           borrowerName = payload.borrower_name;
           setAgentStatuses(AGENTS.map(() => "running"));
-          setStatusMessage("Running income, repayment, lifestyle, and compliance agents in parallel...");
+          setStatusMessage("Reviewing income, payment, digital-consistency, and data-quality signals...");
           response = await apiFetch<ScoreResponse>("/score", {
             method: "POST",
             body: JSON.stringify(payload),
@@ -212,8 +212,8 @@ function ProcessingPageContent() {
   return (
     <div className="space-y-6">
       <SurfaceCard>
-        <span className="eyebrow">AI processing</span>
-        <h1 className="headline mt-4 text-3xl font-extrabold sm:text-4xl">Synthesizing credit decision</h1>
+        <span className="eyebrow">Assessment in progress</span>
+        <h1 className="headline mt-4 text-3xl font-extrabold sm:text-4xl">Building an explainable assessment</h1>
         <p className="mt-2 text-sm muted">{statusMessage}</p>
         <div className="mt-4 progress-track">
           <div
@@ -287,8 +287,8 @@ function ProcessingPageContent() {
 function ProcessingFallback() {
   return (
     <SurfaceCard>
-      <h1 className="headline text-2xl font-bold">Preparing processing workflow...</h1>
-      <p className="mt-2 text-sm muted">Initializing parallel agent orchestration.</p>
+      <h1 className="headline text-2xl font-bold">Preparing assessment...</h1>
+      <p className="mt-2 text-sm muted">Loading the assessment workflow.</p>
     </SurfaceCard>
   );
 }

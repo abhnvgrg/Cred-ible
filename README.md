@@ -51,6 +51,19 @@ Applicant Data (UPI + Bureau + Alternate)
 
 ---
 
+##  Pages
+
+| Route | Purpose |
+|---|---|
+| `/intake` | Statement upload and basic borrower details |
+| `/persona-selection` | Walkthrough with synthetic borrowers |
+| `/credit-dashboard` | Explained assessment result |
+| `/what-if` | Behaviour-change simulation |
+| `/marketplace` | Illustrative product matches |
+| `/methodology` | Inputs, exclusions and limitations of the score |
+
+---
+
 ##  Technology Stack
 
 ### Frontend
@@ -229,6 +242,8 @@ Base URL: `http://127.0.0.1:8000`
 | `GET` | `/marketplace/offers` | Fetch sample lender offers for a given score |
 | `POST` | `/auth/register` | Create an account. Always issued the `analyst` role |
 | `POST` | `/auth/login` | Exchange credentials for a signed access token |
+| `POST` | `/auth/password-reset/request` | Email a one-time password reset link |
+| `POST` | `/auth/password-reset/confirm` | Set a new password with a reset token |
 | `POST` | `/model/predict-risk` | Predict a low / medium / high risk category |
 | `GET` | `/model/datasets` | List datasets `/model/train` accepts — **admin only** |
 | `POST` | `/model/train` | Trigger model retraining — **admin only** |
@@ -257,6 +272,19 @@ over no live sessions. Logout, password reset, and role changes therefore take
 effect immediately rather than waiting for a token to expire. Point
 `CREDIBLE_DB_PATH` at persistent storage before deploying (see
 `backend/.env.example`); `/auth/login` is throttled per account.
+
+**Password reset** emails a one-time link that expires after 60 minutes. The API never returns or logs
+the token. It needs these settings, and answers `503` until they are all present:
+
+```text
+CREDIBLE_SMTP_HOST=smtp.example.com
+CREDIBLE_SMTP_PORT=587
+CREDIBLE_SMTP_STARTTLS=true
+CREDIBLE_SMTP_USERNAME=...
+CREDIBLE_SMTP_PASSWORD=...
+CREDIBLE_SMTP_FROM=no-reply@example.com
+CREDIBLE_PASSWORD_RESET_URL=https://your-app.example/reset-password
+```
 
 Full interactive docs at `/docs` (Swagger UI) or `/redoc`.
 
@@ -303,14 +331,6 @@ with `git restore --source <commit> -- <file>`.
 | `50kborr.csv` | `2de7188` | 50,000 | Primary training dataset: 50 columns, 10,795 New-to-Credit borrowers |
 | `1000bor.csv` | `19c6fbc` | 1,000 | Earlier training dataset, risk model only |
 | `credit_score_demo_100b_5yr.xlsx` | `90ccfb5` | 100 | Business credit workbook covering 5 years, risk model only |
-
----|---|---|
-| `1000bor.csv` / `.xlsx` | 1,000 | Initial training dataset |
-| `50kborr.csv` | 50,000 | Primary training dataset (50 features, 2 targets) |
-| `credit_demo_dataset.xlsx` | ~100 | Quick demo / smoke-test dataset |
-| `credit_score_demo_100b_5yr.xlsx` | ~500 | Business credit: 100 SMEs × 5 years |
-
-The 50k dataset includes realistic distributions across employment types (Salaried, Gig Worker, Business Owner, Freelancer, etc.), Indian states, and borrower segments including **10,795 NTC borrowers** scored on alternate data only.
 
 ---
 

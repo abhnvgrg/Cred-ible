@@ -29,7 +29,7 @@ export default function HomePage() {
       <motion.div variants={itemVariants} className="text-center max-w-4xl mx-auto pt-8 sm:pt-14 pb-4">
         <div className="flex justify-center mb-8">
           <span className="eyebrow">
-            <Sparkles className="w-3.5 h-3.5" /> Introducing Cred-ible
+            <Sparkles className="w-3.5 h-3.5" /> Alternative-data assessment
           </span>
         </div>
         <h1 className="headline text-5xl font-extrabold leading-[1.05] sm:text-6xl md:text-[5rem] mb-6 tracking-tighter">
@@ -37,8 +37,8 @@ export default function HomePage() {
           <span className="display-gradient">credit-invisible borrowers.</span>
         </h1>
         <p className="max-w-2xl mx-auto text-lg leading-relaxed text-slate-400 mb-10">
-          Cred-ible translates transaction behavior, repayment discipline, and compliance patterns into a fast
-          lending decision layer with seamless offline continuity.
+          For shop owners, freelancers, and gig workers whose financial activity is real but whose bureau file is thin.
+          Cred-ible explains the transaction and payment patterns behind an assessment.
         </p>
         <div className="flex flex-wrap justify-center gap-4">
           <ActionLink href="/intake"><Zap className="w-4 h-4" /> Start borrower intake</ActionLink>
@@ -61,9 +61,9 @@ export default function HomePage() {
                     <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] border border-indigo-500/20">
                       <Activity className="w-5 h-5" />
                     </div>
-                    <span className="text-sm font-semibold text-slate-200 tracking-tight">Real-time Analysis</span>
+                    <span className="text-sm font-semibold text-slate-200 tracking-tight">Example assessment</span>
                   </div>
-                  <span className="text-xs font-bold text-emerald-400 bg-emerald-400/10 px-2.5 py-1.5 rounded-full border border-emerald-400/20">+24.5% Accuracy</span>
+                  <span className="text-xs font-bold text-emerald-400 bg-emerald-400/10 px-2.5 py-1.5 rounded-full border border-emerald-400/20">Synthetic demo</span>
                 </div>
 
                 <div className="relative w-48 h-48 sm:w-56 sm:h-56 mx-auto my-6">
@@ -91,16 +91,16 @@ export default function HomePage() {
                       animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
                       transition={{ delay: 1.2, duration: 0.8 }}
                     >
-                      782
+                      728
                     </motion.span>
-                    <span className="text-[10px] font-bold tracking-[0.2em] text-indigo-300 uppercase mt-2">Logic Score</span>
+                    <span className="text-[10px] font-bold tracking-[0.2em] text-indigo-300 uppercase mt-2">Example score</span>
                   </div>
                 </div>
 
                 <div className="space-y-4 text-sm border-t border-white/[0.04] pt-6 relative mt-4">
                   <div className="flex items-center justify-between">
-                    <span className="text-slate-400 flex items-center gap-2"><Server className="w-4 h-4" /> Processing latency</span>
-                    <span className="font-semibold text-emerald-400">&lt; 1.2s</span>
+                    <span className="text-slate-400 flex items-center gap-2"><Server className="w-4 h-4" /> Explainable inputs</span>
+                    <span className="font-semibold text-emerald-400">3 groups</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-400 flex items-center gap-2"><Database className="w-4 h-4" /> Coverage</span>
@@ -112,11 +112,10 @@ export default function HomePage() {
 
             {/* Right text context */}
             <div className="flex-1 space-y-6 text-center md:text-left">
-              <h2 className="text-3xl font-extrabold text-white tracking-tight headline">AI-driven cashflow underwriting.</h2>
+              <h2 className="text-3xl font-extrabold text-white tracking-tight headline">See the reasons, not just a number.</h2>
               <p className="text-slate-400 leading-relaxed text-base">
-                Simulate borrower personas securely. Watch as the engine rapidly aggregates
-                alternative data to provide high-probability approval logic within milliseconds,
-                eliminating the &quot;thin-file&quot; penalty forever.
+                Upload a statement or try a synthetic borrower. The assessment separates income stability,
+                payment consistency, and supporting digital signals, then makes the weights visible.
               </p>
               <div className="pt-4">
                 <ActionLink href="/ai-processing?persona=raju&source=marketing" variant="ghost" className="border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-200">
@@ -133,20 +132,20 @@ export default function HomePage() {
       <motion.section variants={containerVariants} className="grid gap-4 sm:grid-cols-3 max-w-5xl mx-auto pt-6">
         <motion.div variants={itemVariants} className="h-full">
           <SurfaceTile className="h-full group">
-            <p className="headline text-4xl font-extrabold text-indigo-300 mb-3 group-hover:scale-105 transition-transform origin-left">3x</p>
-            <p className="text-sm muted leading-relaxed">Faster early-stage underwriting for thin-file applicants with no credit history.</p>
+            <p className="headline text-2xl font-extrabold text-indigo-300 mb-3">Consent-led</p>
+            <p className="text-sm muted leading-relaxed">Uses only relevant financial patterns supplied for an assessment.</p>
           </SurfaceTile>
         </motion.div>
         <motion.div variants={itemVariants} className="h-full">
           <SurfaceTile className="h-full group">
-            <p className="headline text-3xl font-extrabold text-violet-300 mb-3 group-hover:scale-105 transition-transform origin-left">Broader</p>
-            <p className="text-sm muted leading-relaxed">Coverage for freelancers, local merchants, and micro-entrepreneurs securely.</p>
+            <p className="headline text-2xl font-extrabold text-violet-300 mb-3">Built for thin files</p>
+            <p className="text-sm muted leading-relaxed">Recognises the cash-flow evidence common to self-employed and gig work.</p>
           </SurfaceTile>
         </motion.div>
         <motion.div variants={itemVariants} className="h-full">
           <SurfaceTile className="h-full group">
-            <p className="headline text-3xl font-extrabold text-emerald-300 mb-3 group-hover:scale-105 transition-transform origin-left">Actionable</p>
-            <p className="text-sm muted leading-relaxed">Agent-level lending rationale built exclusively for responsible operations.</p>
+            <p className="headline text-2xl font-extrabold text-emerald-300 mb-3">Reviewable</p>
+            <p className="text-sm muted leading-relaxed">Shows factors, weights, confidence, and flags for human review.</p>
           </SurfaceTile>
         </motion.div>
       </motion.section>

@@ -244,12 +244,12 @@ def resolve_scores(
     risk_factors = _derive_risk_factors(payload, income, repayment, lifestyle, compliance)
 
     explanation = (
-        f"Income={income.score}, repayment={repayment.score}, lifestyle={lifestyle.score}. "
-        f"Weighted component score is {component_internal:.1f}/100 using weights "
-        "income 40%, repayment 40%, lifestyle 20%. "
+        f"Your score is based mostly on income stability ({income.score}/100) and payment history "
+        f"({repayment.score}/100), with digital-behaviour consistency ({lifestyle.score}/100) as a smaller input. "
+        f"Together those signals average {component_internal:.1f} out of 100. "
         f"{model_note}"
-        f"Compliance penalty is {compliance_penalty:.1f} points, producing final internal "
-        f"{final_internal:.1f}/100 and credit score {final_score}."
+        f"A {compliance_penalty:.1f}-point data-quality and compliance adjustment then gives "
+        f"{final_score} out of 900."
     )
 
     return ScoreResponse(

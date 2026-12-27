@@ -22,7 +22,7 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
 
   const rows = [
     {
-      label: "Income agent",
+      label: "Income stability",
       score: response.agent_breakdown.income,
       weightPct: Math.round(weights.income * 100),
       contribution: contributions.income,
@@ -30,7 +30,7 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
       textClass: "text-indigo-400"
     },
     {
-      label: "Repayment agent",
+      label: "On-time payments",
       score: response.agent_breakdown.repayment,
       weightPct: Math.round(weights.repayment * 100),
       contribution: contributions.repayment,
@@ -38,7 +38,7 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
       textClass: "text-emerald-400"
     },
     {
-      label: "Lifestyle agent",
+      label: "Digital consistency",
       score: response.agent_breakdown.lifestyle,
       weightPct: Math.round(weights.lifestyle * 100),
       contribution: contributions.lifestyle,
@@ -51,13 +51,13 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
     <div className="flex flex-col gap-6 h-full">
       <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl relative overflow-hidden p-6">
         <div className="absolute left-0 top-6 bottom-6 w-1 bg-indigo-400/80 rounded-r-lg" />
-        <h2 className="font-bold text-xl mb-3 text-white pl-3">Executive Summary</h2>
+        <h2 className="font-bold text-xl mb-3 text-white pl-3">What shaped this score</h2>
         <p className="text-sm text-slate-400 pl-3 leading-relaxed">{response.explanation}</p>
       </SurfaceTile>
 
       <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl flex-1 shrink-0 p-6">
         <div className="flex items-start justify-between mb-1">
-          <h2 className="font-bold text-xl text-white">Data Composition</h2>
+          <h2 className="font-bold text-xl text-white">Score calculation</h2>
           <svg
             xmlns="http://www.w3.org/2000/svg"
             width="18"
@@ -75,7 +75,7 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
             <path d="M12 8h.01" />
           </svg>
         </div>
-        <p className="text-xs text-slate-500 mb-6">Live backend-calculated component scores and weighted contributions</p>
+        <p className="text-xs text-slate-500 mb-6">Each input is shown with its weight and contribution to this assessment.</p>
 
         <div className="space-y-5">
           {rows.map((row) => (
@@ -83,7 +83,7 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
               <div className="flex justify-between text-sm font-semibold">
                 <span className="text-slate-200">{row.label}</span>
                 <span className={row.textClass}>
-                  {row.score}/100 • {row.weightPct}% weight • {row.contribution.toFixed(1)} pts
+                  {row.score}/100 · {row.weightPct}% weight · {row.contribution.toFixed(1)} points
                 </span>
               </div>
               <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">

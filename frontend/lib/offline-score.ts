@@ -446,9 +446,10 @@ export function scoreBorrowerOffline(
     risk_level: riskLevelFromScore(finalScore),
     confidence: resolvedConfidence([income, repayment, lifestyle], compliance, penalty),
     explanation:
-      `Income=${income.score}, repayment=${repayment.score}, lifestyle=${lifestyle.score}. ` +
-      `Weighted component score is ${weighted.toFixed(1)}/100 and the compliance penalty is ${penalty.toFixed(1)} points, ` +
-      `giving ${finalScore}. The trained model is not used offline, so the live score can differ.`,
+      `Your score is based mostly on income stability (${income.score}/100) and payment history ` +
+      `(${repayment.score}/100), with digital-behaviour consistency (${lifestyle.score}/100) as a smaller input. ` +
+      `Together those signals average ${weighted.toFixed(1)} out of 100. ` +
+      `A ${penalty.toFixed(1)}-point data-quality and compliance adjustment then gives ${finalScore} out of 900. The trained model is not used offline, so the live score can differ.`,
     agent_breakdown: {
       income: income.score,
       repayment: repayment.score,

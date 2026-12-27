@@ -5,8 +5,8 @@ function scoringAgentRows(response: ScoreResponse): Array<{ title: string; detai
   const entries = Object.entries(response.agent_outputs).filter(([, output]) => !isComplianceAgentOutput(output));
   return entries.map(([name, output]) => {
     const scoreOutput = output as AgentScoreOutput;
-    const title = `${name.charAt(0).toUpperCase()}${name.slice(1)} agent assessed`;
-    const detail = `Score ${scoreOutput.score}/100 • confidence ${scoreOutput.confidence}`;
+    const title = `${name.charAt(0).toUpperCase()}${name.slice(1)} signal reviewed`;
+    const detail = `Score ${scoreOutput.score}/100 · confidence ${scoreOutput.confidence}`;
     const delta = `${scoreOutput.score >= 75 ? "+" : scoreOutput.score >= 50 ? "~" : "-"} ${scoreOutput.score} pts`;
     const tone: "positive" | "neutral" = scoreOutput.score >= 75 ? "positive" : "neutral";
     return { title, detail, delta, tone };
@@ -26,7 +26,7 @@ export function RecentActivity({ response }: { response: ScoreResponse }) {
   return (
     <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-6">
       <div className="flex items-center justify-between mb-6">
-        <h3 className="font-bold text-white">Recent Activity Signal</h3>
+        <h3 className="font-bold text-white">Assessment details</h3>
       </div>
 
       <div className="space-y-3">
