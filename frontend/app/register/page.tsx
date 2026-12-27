@@ -1,8 +1,10 @@
 "use client";
 
+import { NewPasswordFields } from "@/components/PasswordField";
 import { ActionLink, SurfaceCard } from "@/components/ui/primitives";
 import { authLink, safeNextPath, saveAuthSession, type AuthSession } from "@/lib/auth";
 import { apiFetch } from "@/lib/api";
+import { passwordProblem } from "@/lib/password";
 import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, Suspense, useState } from "react";
 
@@ -26,8 +28,6 @@ function RegisterForm() {
   const router = useRouter();
   const nextPath = useSearchParams().get("next");
   const [form, setForm] = useState<RegisterFormState>(INITIAL_STATE);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -36,6 +36,12 @@ function RegisterForm() {
     event.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
+
+    const problem = passwordProblem(form.password);
+    if (problem) {
+      setErrorMessage(problem);
+      return;
+    }
 
     if (form.password !== form.confirm_password) {
       setErrorMessage("Password and confirm password must match.");
@@ -79,10 +85,11 @@ function RegisterForm() {
             <input
               type="text"
               className="form-input"
-              placeholder="Aarav Mehta"
+              placeholder="e.g. Aarav Mehta"
               value={form.full_name}
               onChange={(event) => setForm((prev) => ({ ...prev, full_name: event.target.value }))}
               required
+              minLength={2}
             />
           </label>
           <label className="form-label">
@@ -90,7 +97,7 @@ function RegisterForm() {
             <input
               type="email"
               className="form-input"
-              placeholder="aarav@firm.in"
+              placeholder="e.g. aarav@firm.in"
               value={form.work_email}
               onChange={(event) => setForm((prev) => ({ ...prev, work_email: event.target.value }))}
               required
@@ -101,89 +108,31 @@ function RegisterForm() {
             <input
               type="text"
               className="form-input"
-              placeholder="FinEdge Capital"
+              placeholder="e.g. FinEdge Capital"
               value={form.organization}
               onChange={(event) => setForm((prev) => ({ ...prev, organization: event.target.value }))}
               required
+              minLength={2}
             />
           </label>
-          <label className="form-label">
-            <span>Password</span>
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                className="form-input pr-11"
-                placeholder="••••••••••"
-                value={form.password}
-                onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
-                required
-                minLength={8}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                aria-pressed={showPassword}
-              >
-                {showPassword ? (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m3 3 18 18" />
-                    <path d="M10.58 10.58a2 2 0 0 0 2.83 2.83" />
-                    <path d="M9.88 5.09A10.94 10.94 0 0 1 12 4c7 0 10 8 10 8a17.89 17.89 0 0 1-2.16 3.19" />
-                    <path d="M6.61 6.61A18.7 18.7 0 0 0 2 12s3 8 10 8a9.74 9.74 0 0 0 5.39-1.61" />
-                  </svg>
-                ) : (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M2 12s3-8 10-8 10 8 10 8-3 8-10 8-10-8-10-8Z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </label>
-          <label className="form-label">
-            <span>Confirm password</span>
-            <div className="relative">
-              <input
-                type={showConfirmPassword ? "text" : "password"}
-                className="form-input pr-11"
-                placeholder="••••••••••"
-                value={form.confirm_password}
-                onChange={(event) => setForm((prev) => ({ ...prev, confirm_password: event.target.value }))}
-                required
-                minLength={8}
-              />
-              <button
-                type="button"
-                onClick={() => setShowConfirmPassword((prev) => !prev)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
-                aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                aria-pressed={showConfirmPassword}
-              >
-                {showConfirmPassword ? (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m3 3 18 18" />
-                    <path d="M10.58 10.58a2 2 0 0 0 2.83 2.83" />
-                    <path d="M9.88 5.09A10.94 10.94 0 0 1 12 4c7 0 10 8 10 8a17.89 17.89 0 0 1-2.16 3.19" />
-                    <path d="M6.61 6.61A18.7 18.7 0 0 0 2 12s3 8 10 8a9.74 9.74 0 0 0 5.39-1.61" />
-                  </svg>
-                ) : (
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M2 12s3-8 10-8 10 8 10 8-3 8-10 8-10-8-10-8Z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </label>
+          <NewPasswordFields
+            label="Password"
+            password={form.password}
+            confirmation={form.confirm_password}
+            onPasswordChange={(password) => {
+              setErrorMessage(null);
+              setForm((prev) => ({ ...prev, password }));
+            }}
+            onConfirmationChange={(confirm_password) => setForm((prev) => ({ ...prev, confirm_password }))}
+            personalDetails={[form.full_name, form.work_email, form.organization]}
+          />
           <button type="submit" className="btn-primary sm:col-span-2" disabled={isSubmitting}>
             {isSubmitting ? "Creating account..." : "Create account"}
           </button>
         </form>
 
-        {errorMessage ? <p className="mt-4 text-sm text-red-200">{errorMessage}</p> : null}
-        {successMessage ? <p className="mt-4 text-sm text-emerald-200">{successMessage}</p> : null}
+        {errorMessage ? <p className="mt-4 text-sm text-red-700 dark:text-red-200">{errorMessage}</p> : null}
+        {successMessage ? <p className="mt-4 text-sm text-emerald-700 dark:text-emerald-200">{successMessage}</p> : null}
 
         <div className="mt-6 flex flex-wrap gap-3">
           <ActionLink href={authLink("/login", nextPath)} variant="secondary" className="text-sm">

@@ -91,7 +91,7 @@ export default function MarketplacePage() {
           <p className="headline mt-1 text-4xl font-extrabold display-gradient">{data?.score_used ?? score}</p>
         </div>
         <div className="flex flex-wrap gap-3">
-          <ActionLink href="/what-if-analysis" variant="secondary" className="text-sm">
+          <ActionLink href="/what-if" variant="secondary" className="text-sm">
             Tune with what-if
           </ActionLink>
           <ActionLink href="/intake" variant="ghost" className="text-sm">

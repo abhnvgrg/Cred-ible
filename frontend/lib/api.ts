@@ -89,6 +89,7 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
     if (!response.ok) {
       const bodyText = await response.text();
       let detail = bodyText.trim();
+      let isReadable = false;
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType.includes("application/json")) {
         try {
@@ -102,6 +103,8 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
           };
           if (typeof bodyJson.detail === "string") {
             detail = bodyJson.detail;
+            // The backend writes these for people. Server errors keep their status for the offline fallback.
+            isReadable = response.status < 500 && detail.length > 0;
           } else if (Array.isArray(bodyJson.detail)) {
             const messages = bodyJson.detail
               .map((item) => (typeof item?.msg === "string" ? item.msg : null))
@@ -122,7 +125,7 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
 
       const clippedDetail = detail.length > 240 ? `${detail.slice(0, 237)}...` : detail;
       throw new ApiError(
-        `API request failed (${response.status}): ${clippedDetail || response.statusText}`,
+        isReadable ? clippedDetail : `API request failed (${response.status}): ${clippedDetail || response.statusText}`,
         response.status
       );
     }

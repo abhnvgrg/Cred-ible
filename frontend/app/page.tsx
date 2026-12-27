@@ -45,6 +45,9 @@ export default function HomePage() {
           <ActionLink href="/persona-selection" variant="secondary">
             <Compass className="w-4 h-4 text-slate-400" /> Explore personas
           </ActionLink>
+          <ActionLink href="/what-if" variant="ghost">
+            <Calculator className="w-4 h-4" /> Try the what-if simulator
+          </ActionLink>
         </div>
       </motion.div>
 
@@ -160,7 +163,7 @@ export default function HomePage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
-              <ActionLink href="/what-if-analysis" variant="secondary" className="text-sm">
+              <ActionLink href="/what-if" variant="secondary" className="text-sm">
                 What-if simulator
               </ActionLink>
               <ActionLink href="/loan-marketplace" variant="ghost" className="text-sm">
