@@ -11,6 +11,12 @@ os.environ.setdefault(
     "CREDIBLE_DB_PATH",
     str(Path(tempfile.mkdtemp(prefix="credible-test-")) / "auth.sqlite3"),
 )
+# Tests write accounts, so they use Postgres only when a database is named for them.
+_test_database_url = os.environ.get("TEST_DATABASE_URL", "")
+if _test_database_url:
+    os.environ["DATABASE_URL"] = _test_database_url
+else:
+    os.environ.pop("DATABASE_URL", None)
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
 
 from fastapi.testclient import TestClient  # noqa: E402

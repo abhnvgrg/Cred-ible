@@ -250,7 +250,7 @@ Base URL: `http://127.0.0.1:8000`
 
 ### Authentication
 
-Accounts are stored in SQLite with bcrypt-hashed passwords. `/auth/login`
+Accounts are stored in Postgres, or a local SQLite file in development, with bcrypt-hashed passwords. `/auth/login`
 returns a session token valid for 8 hours; send it as `Authorization: Bearer <token>`.
 
 Two roles: `analyst` (default) and `admin`. Registration never grants `admin`
@@ -269,9 +269,12 @@ Retraining overwrites the model artifact that every scoring request reads, so
 Sessions are server-side: the bearer token is an opaque random string and the
 database stores only its SHA-256 fingerprint, so a leaked database file hands
 over no live sessions. Logout, password reset, and role changes therefore take
-effect immediately rather than waiting for a token to expire. Point
-`CREDIBLE_DB_PATH` at persistent storage before deploying (see
-`backend/.env.example`); `/auth/login` is throttled per account.
+effect immediately rather than waiting for a token to expire. 
+`/auth/login` is throttled per account.
+
+**Deploying:** set `DATABASE_URL` to a Postgres database. Without it accounts go to a local SQLite file,
+which hosts such as Render's free plan delete on every restart. The tables are created on startup.
+Accounts in an existing SQLite file are not copied across.
 
 **Password reset** emails a one-time link that expires after 60 minutes. The API never returns or logs
 the token. It needs these settings, and answers `503` until they are all present:
