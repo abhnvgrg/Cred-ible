@@ -27,9 +27,9 @@ const MISSING_PAYLOAD_REDIRECT_MS = 1800;
 const REQUEST_TIMEOUT_MS = 20000;
 
 function statusBadgeClass(status: AgentStatus): string {
-  if (status === "done") return "bg-emerald-500/20 text-emerald-200";
+  if (status === "done") return "bg-emerald-500/20 text-emerald-700 dark:text-emerald-200";
   if (status === "running") return "bg-primary/25 text-indigo-100";
-  if (status === "error") return "bg-red-500/20 text-red-200";
+  if (status === "error") return "bg-red-500/20 text-red-700 dark:text-red-200";
   return "bg-slate-700/45 text-slate-300";
 }
 
@@ -249,7 +249,7 @@ function ProcessingPageContent() {
         </p>
       </SurfaceCard>
 
-      <section className="neon-grid">
+      <section className="grid gap-4">
         {AGENTS.map((agent, index) => {
           const status = agentStatuses[index];
           return (

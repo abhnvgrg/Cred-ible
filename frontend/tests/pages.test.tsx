@@ -4,13 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppHeader } from "@/components/AppHeader";
 import { SystemsOverview } from "@/components/dashboard/SystemsOverview";
 import IntakePage from "@/app/intake/page";
+import CreditDashboardPage from "@/app/credit-dashboard/page";
 import LoginPage from "@/app/login/page";
 import ProcessingPage from "@/app/processing/page";
+import RegisterPage from "@/app/register/page";
 import ResetPasswordPage from "@/app/reset-password/page";
 import WhatIfPage from "@/app/what-if/page";
 import { loadSessionToken } from "@/lib/auth";
-import { loadOfflinePersonaPayload } from "@/lib/offline-score";
-import { loadScoreResult, saveIntakePayload } from "@/lib/scoring";
+import { loadOfflinePersonaPayload, scoreBorrowerOffline } from "@/lib/offline-score";
+import { loadScoreResult, saveIntakePayload, saveScoreResult } from "@/lib/scoring";
 import { jsonResponse, mockBackend, requestsTo, signIn } from "./helpers";
 
 const navigation = vi.hoisted(() => ({
@@ -59,8 +61,8 @@ describe("signing in and out", () => {
         : jsonResponse({ session_token: "fresh", message: "Signed in successfully." })
     );
     render(<LoginPage />);
-    await userEvent.type(screen.getByPlaceholderText("name@company.com"), "test@example.com");
-    await userEvent.type(screen.getByPlaceholderText("••••••••"), "a-long-password");
+    await userEvent.type(screen.getByLabelText("Email address"), "test@example.com");
+    await userEvent.type(screen.getByLabelText("Password"), "a-long-password");
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() => expect(navigation.router.push).toHaveBeenCalledWith("/what-if"));
@@ -132,6 +134,63 @@ it("does not send a new password that was mistyped", async () => {
 
   expect(screen.getByText("The passwords do not match.")).toBeInTheDocument();
   expect(backend).not.toHaveBeenCalled();
+});
+
+describe("creating an account", () => {
+  const fillForm = async (password: string) => {
+    await userEvent.type(screen.getByLabelText("Full name"), "Test User");
+    await userEvent.type(screen.getByLabelText("Work email"), "test@example.com");
+    await userEvent.type(screen.getByLabelText("Organization"), "Acme");
+    await userEvent.type(screen.getByLabelText("Password"), password);
+    await userEvent.type(screen.getByLabelText("Confirm password"), password);
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+  };
+
+  it("explains a short password without asking the backend", async () => {
+    const backend = mockBackend(() => jsonResponse({}));
+    render(<RegisterPage />);
+    await fillForm("short-pw");
+
+    expect(screen.getByText("Your password needs at least 12 characters. Add 4 more.")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Too short");
+    expect(backend).not.toHaveBeenCalled();
+  });
+
+  it("shows the backend's own explanation as it was written", async () => {
+    mockBackend((path) =>
+      path === "/health" ? jsonResponse({}) : jsonResponse({ detail: "An account with that email already exists." }, 400)
+    );
+    render(<RegisterPage />);
+    await fillForm("a-long-password");
+
+    expect(await screen.findByText("An account with that email already exists.")).toBeInTheDocument();
+  });
+});
+
+it("treats a password too short for any account as a wrong password", async () => {
+  mockBackend((path) =>
+    path === "/health"
+      ? jsonResponse({})
+      : jsonResponse({ detail: [{ msg: "String should have at least 12 characters" }] }, 422)
+  );
+  render(<LoginPage />);
+  await userEvent.type(screen.getByLabelText("Email address"), "test@example.com");
+  await userEvent.type(screen.getByLabelText("Password"), "short");
+  await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+  expect(await screen.findByText("Incorrect email or password.")).toBeInTheDocument();
+});
+
+it("leads from a score to the what-if simulator", () => {
+  saveScoreResult({
+    response: scoreBorrowerOffline(loadOfflinePersonaPayload("raju")!),
+    source: "persona",
+    persona: "raju",
+    borrowerName: "Raju",
+    generatedAt: "2026-01-01T00:00:00.000Z"
+  });
+  render(<CreditDashboardPage />);
+  expect(screen.getByRole("link", { name: "Open what-if simulator" })).toHaveAttribute("href", "/what-if");
 });
 
 it("shows no invented figures before the first assessment", () => {

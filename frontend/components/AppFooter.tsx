@@ -11,6 +11,7 @@ export function AppFooter() {
         <nav aria-label="Footer" className="flex flex-wrap gap-x-5 gap-y-2 text-slate-300">
           <Link href="/intake" className="hover:text-white">Assessment</Link>
           <Link href="/persona-selection" className="hover:text-white">Synthetic demos</Link>
+          <Link href="/what-if" className="hover:text-white">What-if simulator</Link>
           <Link href="/methodology" className="hover:text-white">Methodology</Link>
           <a href="https://github.com/abhnvgrg/Cred-ible" className="hover:text-white">Source</a>
         </nav>

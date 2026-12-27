@@ -1,6 +1,6 @@
 "use client";
 
-import { SurfaceCard } from "@/components/ui/primitives";
+import { ActionLink, SurfaceCard, SurfaceTile } from "@/components/ui/primitives";
 import type { StoredScoreResult } from "@/lib/scoring";
 import { SIMULATION_RESULT_KEY, loadScoreResult, loadParsedStatementResult } from "@/lib/scoring";
 import { useEffect, useState } from "react";
@@ -78,6 +78,20 @@ export default function ResultPage() {
         <ScoreVisualizer response={response} />
         <ScoreBreakdown response={response} />
       </div>
+
+      <SurfaceTile className="mt-6">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-white">What would change this score?</h2>
+            <p className="mt-1 text-sm muted">
+              Adjust income stability, compliance and debt in the what-if simulator, starting from this result.
+            </p>
+          </div>
+          <ActionLink href="/what-if" className="shrink-0 text-sm">
+            Open what-if simulator
+          </ActionLink>
+        </div>
+      </SurfaceTile>
 
       {/* Bottom Row - 3 Columns */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
