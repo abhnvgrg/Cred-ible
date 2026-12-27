@@ -4,13 +4,12 @@ import pytest
 
 from app.resolver import (
     COMPONENT_WEIGHTS,
-    _base_loan_band,
     _compliance_penalty,
     _format_inr,
-    _risk_level_from_score,
-    _scale_to_credit_band,
     resolve_scores,
 )
+from app.schemas import ModelAssessment
+from app.score_bands import internal_from_score, loan_band, risk_level, score_from_internal
 from tests.factories import agent_score, compliance, strong_borrower, weak_borrower
 
 
@@ -42,23 +41,23 @@ def test_the_component_weights_sum_to_one():
 
 @pytest.mark.parametrize(
     "internal,expected",
-    [(0.0, 300), (100.0, 850), (50.0, 575), (-10.0, 300), (200.0, 850)],
+    [(0.0, 300), (100.0, 900), (50.0, 600), (-10.0, 300), (200.0, 900)],
 )
 def test_the_internal_score_maps_onto_the_credit_band(internal, expected):
-    assert _scale_to_credit_band(internal) == expected
+    assert score_from_internal(internal) == expected
 
 
 def test_the_credit_band_never_leaves_its_bounds():
     for internal in range(-50, 200):
-        assert 300 <= _scale_to_credit_band(float(internal)) <= 850
+        assert 300 <= score_from_internal(float(internal)) <= 900
 
 
 @pytest.mark.parametrize(
     "score,expected",
-    [(850, "low"), (760, "low"), (759, "medium"), (620, "medium"), (619, "high"), (300, "high")],
+    [(900, "low"), (800, "low"), (799, "medium"), (650, "medium"), (649, "high"), (300, "high")],
 )
 def test_risk_bands_are_contiguous_at_their_boundaries(score, expected):
-    assert _risk_level_from_score(score) == expected
+    assert risk_level(score) == expected
 
 
 @pytest.mark.parametrize(
@@ -112,7 +111,7 @@ def test_component_contributions_reconstruct_the_weighted_score():
     total = sum(result.component_contributions.values())
 
     assert total == pytest.approx(80 * 0.4 + 60 * 0.4 + 40 * 0.2)
-    assert result.final_score == _scale_to_credit_band(total)
+    assert result.final_score == score_from_internal(total)
 
 
 def test_the_explanation_quotes_the_scores_it_used():
@@ -125,7 +124,7 @@ def test_the_explanation_quotes_the_scores_it_used():
 
 
 def test_a_perfect_profile_reaches_the_top_of_the_band():
-    assert resolve(income=100, repayment=100, lifestyle=100).final_score == 850
+    assert resolve(income=100, repayment=100, lifestyle=100).final_score == 900
 
 
 def test_a_zero_profile_sits_at_the_floor():
@@ -222,17 +221,17 @@ def test_non_compliance_lowers_confidence():
 
 @pytest.mark.parametrize(
     "score,expected_floor",
-    [(450, 20_000), (600, 50_000), (700, 150_000), (800, 220_000), (840, 300_000)],
+    [(450, 20_000), (600, 50_000), (700, 150_000), (800, 220_000), (880, 300_000)],
 )
 def test_loan_bands_rise_with_the_score(score, expected_floor):
-    assert _base_loan_band(score)[0] == expected_floor
+    assert loan_band(score)[0] == expected_floor
 
 
 def test_loan_bands_are_ordered_and_non_overlapping():
-    floors = [_base_loan_band(score)[0] for score in (450, 600, 700, 800, 840)]
+    floors = [loan_band(score)[0] for score in (450, 600, 700, 800, 880)]
     assert floors == sorted(floors)
-    for score in (450, 600, 700, 800, 840):
-        low, high = _base_loan_band(score)
+    for score in (450, 600, 700, 800, 880):
+        low, high = loan_band(score)
         assert low < high
 
 
@@ -312,3 +311,40 @@ def test_scoring_is_deterministic():
     assert first.final_score == second.final_score
     assert first.confidence == second.confidence
     assert first.recommended_loan_limit == second.recommended_loan_limit
+
+
+@pytest.mark.parametrize("score", [300, 575, 670, 900])
+def test_a_score_survives_a_round_trip_through_the_internal_scale(score):
+    assert score_from_internal(internal_from_score(score)) == score
+
+
+def _resolve_with_model(model_score: int | None):
+    assessment = (
+        None
+        if model_score is None
+        else ModelAssessment(score=model_score, trained_at_utc="2026-01-01T00:00:00+00:00")
+    )
+    return resolve_scores(
+        payload=strong_borrower(),
+        income=agent_score(70),
+        repayment=agent_score(70),
+        lifestyle=agent_score(70),
+        compliance=compliance(),
+        processing_time_ms=1,
+        model_assessment=assessment,
+    )
+
+
+def test_the_trained_model_moves_the_final_score():
+    agents_only = _resolve_with_model(None)
+
+    assert agents_only.final_score == 720
+    assert agents_only.model_weight == 0
+    assert _resolve_with_model(600).final_score == 660
+    assert _resolve_with_model(840).final_score == 780
+
+
+def test_unobserved_signals_can_still_be_resolved():
+    result = resolve(payload=strong_borrower(existing_emi_on_time_ratio=None, rent=None))
+
+    assert result.recommended_loan_limit.startswith("₹")

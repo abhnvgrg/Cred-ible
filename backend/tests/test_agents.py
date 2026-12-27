@@ -294,3 +294,28 @@ async def test_extreme_but_valid_inputs_do_not_break_any_agent():
     for name in ("income", "repayment", "lifestyle"):
         assert 0 <= outputs[name].score <= 100
     assert outputs["compliance"].fraud_risk in {"low", "medium", "high"}
+
+
+async def test_missing_rent_is_neutral_rather_than_perfect_or_failed():
+    unknown = await repayment_behaviour_agent(strong_borrower(rent=None))
+    perfect = await repayment_behaviour_agent(strong_borrower())
+    poor = await repayment_behaviour_agent(strong_borrower(rent=weak_borrower().rent.model_dump()))
+
+    assert poor.score < unknown.score < perfect.score
+
+
+async def test_agents_accept_a_payload_with_only_statement_signals():
+    payload = strong_borrower(
+        rent=None,
+        gst=None,
+        existing_emi_on_time_ratio=None,
+        mobile={key: None for key in strong_borrower().mobile.model_dump()},
+        utilities={"electricity_on_time_ratio": None, "water_on_time_ratio": None},
+        employment={"months_in_current_work": None},
+    )
+
+    outputs = await run_all_agents(payload)
+
+    assert outputs["repayment"].score == 50
+    assert outputs["repayment"].confidence == "low"
+    assert outputs["compliance"].fraud_risk == "low"

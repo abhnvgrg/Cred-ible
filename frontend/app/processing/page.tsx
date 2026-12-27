@@ -4,7 +4,7 @@ import { ActionLink, RbiNotice, SurfaceCard, SurfaceTile } from "@/components/ui
 import { apiFetch } from "@/lib/api";
 import { loadOfflinePersonaPayload, scoreBorrowerOffline } from "@/lib/offline-score";
 import type { BorrowerSignalInput, ScoreResponse } from "@/lib/scoring";
-import { clearIntakePayload, loadIntakePayload, saveScoreResult } from "@/lib/scoring";
+import { clearStatementData, loadIntakePayload, saveScoreResult } from "@/lib/scoring";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 
@@ -112,7 +112,7 @@ function ProcessingPageContent() {
         return;
       }
 
-      if (!persona) clearIntakePayload();
+      if (persona) clearStatementData();
 
       const navTimer = window.setTimeout(() => {
         if (!cancelled) router.replace("/credit-dashboard");

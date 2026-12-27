@@ -17,11 +17,13 @@ from sklearn.model_selection import KFold, StratifiedKFold, cross_val_score, tra
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+from .score_model import dataset_is_supported, train_score_model
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATASET_CANDIDATES = [
+    PROJECT_ROOT / "50kborr.csv",
     PROJECT_ROOT / "1000bor.csv",
     PROJECT_ROOT / "credit_score_demo_100b_5yr.xlsx",
-    PROJECT_ROOT / "credit_demo_dataset.xlsx",
 ]
 ARTIFACT_DIR = Path(__file__).resolve().parents[1] / "artifacts"
 MODEL_PATH = ARTIFACT_DIR / "credit_risk_model.joblib"
@@ -40,6 +42,25 @@ BASE_PROFILE_COLUMNS = [
     "has_bank_account",
 ]
 TARGET_COLUMN = "risk_category"
+# Never model inputs: identifiers, sensitive attributes, and columns that restate the
+# lending outcome (which is what the risk label is derived from).
+EXCLUDED_FEATURES = frozenset(
+    {
+        "applicant_id",
+        "gender",
+        "marital_status",
+        "credit_score",
+        "loan_decision",
+        "suggested_interest_rate_pct",
+        "interest_rate_pct",
+        "matched_lender",
+        "offered_loan_amount_inr",
+        "offered_interest_rate_pct",
+        "pre_approved_flag",
+        "initial_risk",
+    }
+)
+EXCLUDED_PREFIXES = ("decision_", "portfolio_", "weight_")
 BOOLEAN_COLUMNS = ["has_gst", "has_formal_rent", "has_bank_account"]
 SHEETS_FUSED = [
     "Borrower Profiles",
@@ -50,7 +71,6 @@ SHEETS_FUSED = [
     "Summary Analytics",
     "Scoring Parameters",
 ]
-FLAT_CSV_SOURCE = ["1000bor.csv (flat borrower dataset)"]
 
 
 class ModelTrainingError(RuntimeError):
@@ -343,6 +363,7 @@ def _load_credit_decision_features(dataset_path: Path) -> tuple[pd.DataFrame, pd
             "Utility Score (15%)": "decision_utility_score",
             "Raw Score": "decision_raw_score",
             "Final Score (300-850)": "decision_final_score",
+            "Final Score (300-900)": "decision_final_score",
             "Confidence": "decision_confidence",
             "Risk Level": "decision_risk_level",
             "Recommended Loan (₹)": "decision_recommended_loan_inr",
@@ -616,7 +637,7 @@ def _load_flat_csv_dataset(dataset_path: Path) -> pd.DataFrame:
 
 def _sources_for_dataset(dataset_path: Path) -> list[str]:
     if dataset_path.suffix.lower() == ".csv":
-        return FLAT_CSV_SOURCE
+        return [f"{dataset_path.name} (flat borrower dataset)"]
     return SHEETS_FUSED
 
 
@@ -686,12 +707,23 @@ def _build_pipeline(numeric_columns: list[str], categorical_columns: list[str]) 
     return Pipeline(steps=[("preprocessor", preprocessor), ("model", model)])
 
 
+def _select_features(df: pd.DataFrame) -> pd.DataFrame:
+    excluded = [
+        column
+        for column in df.columns
+        if column == TARGET_COLUMN
+        or column in EXCLUDED_FEATURES
+        or column.startswith(EXCLUDED_PREFIXES)
+    ]
+    return df.drop(columns=excluded).copy()
+
+
 def train_model(dataset_path: Path | None = None) -> TrainResult:
     resolved_dataset_path = resolve_dataset_path(dataset_path)
     sources_used = _sources_for_dataset(resolved_dataset_path)
     df = load_dataset(resolved_dataset_path)
     y = df[TARGET_COLUMN].copy()
-    x = df.drop(columns=[TARGET_COLUMN, "initial_risk"], errors="ignore").copy()
+    x = _select_features(df)
 
     for column in BOOLEAN_COLUMNS:
         if column in x.columns:
@@ -750,11 +782,11 @@ def train_model(dataset_path: Path | None = None) -> TrainResult:
         "numeric_columns": numeric_columns,
         "categorical_columns": categorical_columns,
         "classes": sorted(y.unique().tolist()),
-        "dataset_path": str(resolved_dataset_path),
+        "dataset_path": resolved_dataset_path.name,
         "sheets_fused": sources_used,
         "trained_at_utc": trained_at,
     }
-    joblib.dump(artifact, MODEL_PATH)
+    joblib.dump(artifact, MODEL_PATH, compress=3)
 
     metrics = {
         "holdout_accuracy": float(accuracy_score(y_test, y_pred)),
@@ -762,7 +794,13 @@ def train_model(dataset_path: Path | None = None) -> TrainResult:
         "cross_val_accuracy_mean": float(cv_scores.mean()),
         "cross_val_accuracy_std": float(cv_scores.std()),
     }
-    METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    METRICS_PATH.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+
+    if dataset_is_supported(df):
+        try:
+            metrics = {**metrics, **train_score_model(df)}
+        except ValueError as exc:
+            raise ModelTrainingError(str(exc)) from exc
 
     return TrainResult(
         records_used=len(df),

@@ -1,15 +1,9 @@
 import { SurfaceTile } from "@/components/ui/primitives";
-import type { FraudRiskLevel, ScoreResponse } from "@/lib/scoring";
-
-function deriveRiskLevel(response: ScoreResponse): FraudRiskLevel {
-  if (response.risk_level) return response.risk_level;
-  if (response.final_score >= 760) return "low";
-  if (response.final_score >= 620) return "medium";
-  return "high";
-}
+import type { ScoreResponse } from "@/lib/scoring";
+import { riskLevelFromScore } from "@/lib/score-bands";
 
 export function ScoreVisualizer({ response }: { response: ScoreResponse }) {
-  const riskLevel = deriveRiskLevel(response);
+  const riskLevel = response.risk_level ?? riskLevelFromScore(response.final_score);
   const confidencePct = response.confidence === "high" ? 94 : response.confidence === "medium" ? 70 : 45;
 
   const progressRatio = Math.max(0, Math.min(1, (response.final_score - 300) / 600));

@@ -23,13 +23,13 @@ Applicant Data (UPI + Bureau + Alternate)
          │
          ▼
 ┌─────────────────────────┐
-│   cred-ible Engine      │  ← ML model trained on 50,000 synthetic borrowers
-│   (FastAPI Backend)     │    with CIBIL-style + alternate data features
+│   cred-ible Engine      │  ← Four scoring agents blended 50/50 with a model
+│   (FastAPI Backend)     │    trained on 10,795 synthetic New-to-Credit borrowers
 └─────────┬───────────────┘
           │  Logic Score (300–900)
           ▼
 ┌─────────────────────────┐
-│   Loan Marketplace      │  ← Matched lender offers based on score band
+│   Loan Marketplace      │  ← Sample lender offers filtered by score band
 │   + What-If Simulator   │  ← "What if I reduce my credit utilisation?"
 └─────────────────────────┘
 ```
@@ -41,13 +41,13 @@ Applicant Data (UPI + Bureau + Alternate)
 | Feature | Description |
 |---|---|
 | **Logic Score Engine** | Generates a 300–900 score using UPI activity, GST compliance, utility & mobile bill history — not just bureau data |
-| **Real-Time Decisions** | End-to-end processing under 1.2 seconds per applicant |
+| **Statement Parser** | Reads PDF and CSV statements from SBI, HDFC, ICICI and Axis, with a generic fallback, and audits them for gaps and inconsistent balances |
 | **AI Processing Agents** | Live agent pipeline: Income Agent → Repayment Agent → Lifestyle Agent → Compliance Agent |
 | **What-If Simulator** | Predicts score impact of behavioural changes (e.g. reducing credit utilisation, paying bills on time) |
-| **Loan Marketplace** | Connects scored applicants to matched lender offers (SBI, HDFC, Bajaj Finserv, etc.) |
-| **NTC Borrower Support** | New-to-Credit applicants scored entirely on alternate data — no bureau history required |
-| **Offline Fallback** | Decision layer stays active even when third-party APIs are unresponsive |
-| **RBI-Compliant Output** | Scores are decision-support insights, designed for use alongside lender underwriting |
+| **Loan Marketplace** | Shows illustrative offers from three sample lenders, filtered and sized by score band. No real lender is connected |
+| **NTC Borrower Support** | New-to-Credit applicants scored entirely on alternate data. Bureau data is never requested |
+| **Offline Fallback** | If the backend is unreachable, the browser applies the same agent rules without the trained model and labels the result as an estimate |
+| **Compliance Checks** | Flags prohibited attributes such as gender, caste or religion. Scores are decision support for use alongside lender underwriting |
 
 ---
 
@@ -62,13 +62,12 @@ Applicant Data (UPI + Bureau + Alternate)
 ### Backend
 - **Framework:** [FastAPI](https://fastapi.tiangolo.com/)
 - **Language:** Python 3.10+
-- **ML Runtime:** Custom risk prediction models (scikit-learn / XGBoost)
+- **ML Runtime:** scikit-learn (gradient boosting for the Logic Score, random forest for risk category)
 - **Server:** Uvicorn
 
 ### Data & ML
-- Training datasets included in repo root (`1000bor.csv`, `50kborr.csv`, `credit_demo_dataset.xlsx`)
-- Business credit demo dataset: `credit_score_demo_100b_5yr.xlsx` (100 businesses, 5-year view)
-- Model targets: **credit score** (regression, 300–900) + **loan decision** (4-class classification)
+- Synthetic training data (see [Datasets](#datasets)); the trained models are committed in `backend/artifacts/`
+- Model targets: **credit score** (regression, 300–900) and **risk category** (low / medium / high)
 
 ---
 
@@ -78,29 +77,27 @@ Applicant Data (UPI + Bureau + Alternate)
 cred-ible/
 ├── backend/                        # FastAPI backend service
 │   ├── app/
-│   │   ├── main.py                 # Entry point, route registration
-│   │   ├── routes/                 # API route handlers (score, auth, marketplace, offers)
-│   │   ├── agents/                 # AI agent pipeline (income, repayment, lifestyle, compliance)
-│   │   ├── models/                 # ML model loading & inference
+│   │   ├── main.py                 # Entry point: score, auth, marketplace, model routes
+│   │   ├── routes/                 # Statement parsing and signal simulation routes
+│   │   ├── agents.py               # Income, repayment, lifestyle and compliance agents
+│   │   ├── score_model.py          # Trained Logic Score model
+│   │   ├── resolver.py             # Blends agents and model into the final score
+│   │   ├── score_bands.py          # Score scale, risk levels and loan bands
+│   │   ├── ml_model.py             # Risk-category model and training entry point
+│   │   ├── experience.py           # What-if simulator and marketplace offers
+│   │   ├── parsers/                # Bank statement parsing, signals, evidence, audit
 │   │   └── schemas/                # Pydantic request/response schemas
+│   ├── artifacts/                  # Trained models and their holdout metrics
+│   ├── tests/                      # Pytest suite
 │   ├── train_model.py              # Model training script
 │   └── requirements.txt            # Python dependencies
 │
 ├── frontend/                       # Next.js web application
-│   ├── app/                        # App Router: pages, layouts, server components
+│   ├── app/                        # App Router pages and layouts
 │   ├── components/                 # Reusable UI components
-│   └── public/                     # Static assets
+│   └── lib/                        # API client, types and offline scoring
 │
-├── frontend_loan_extracted/
-│   └── stitch_remix_of_ai_credit_scoring_ui/  # Legacy UI extraction (reference only)
-│
-├── 1000bor.csv                     # 1,000-borrower training dataset (CSV)
-├── 1000bor.xlsx                    # 1,000-borrower training dataset (Excel)
-├── 50kborr.csv                     # 50,000-borrower training dataset (CSV) ← primary
-├── credit_demo_dataset.xlsx        # Demo dataset for quick model testing
-├── credit_score_demo_100b\_5yr.xlsx # Business credit demo: 100 SMEs across 5 years
-├── credible_screens.zip            # UI screenshots
-├── .gitignore
+├── generate_test_statements.py     # Creates synthetic bank statements for testing
 ├── package.json
 └── README.md
 ```
@@ -143,8 +140,11 @@ source .venv/bin/activate
 # Install dependencies
 pip install -r requirements.txt
 
+# Copy environment config
+cp .env.example .env
+
 # Start the API server
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --env-file .env
 ```
 
 The backend will be live at `http://127.0.0.1:8000`.  
@@ -177,44 +177,40 @@ The frontend will be live at `http://localhost:3000`.
 
 ##  Model Training
 
-cred-ible's ML model predicts credit risk (Low / Medium / High) and outputs a Logic Score from 300–900.
-
-To train or retrain the model locally using the included datasets:
+The repository ships with trained models, so training is optional. The training CSV is not kept in the
+working tree. Restore it from git history, then train:
 
 ```bash
+# From the repo root
+git restore --source 2de7188 -- 50kborr.csv
+
 cd backend
-
-# Train on the 50k borrower dataset (recommended)
 python train_model.py --dataset ../50kborr.csv
-
-# Or train on the demo Excel dataset
-python train_model.py --dataset ../credit_demo_dataset.xlsx
-
-# Train on business credit data (SME model)
-python train_model.py --dataset ../credit_score_demo_100b_5yr.xlsx --mode business
 ```
 
-### Key Input Features
+This trains two models:
 
-The model uses **50 features** across six categories:
+| Model | Target | Used for | Holdout result |
+|---|---|---|---|
+| Logic Score model | `credit_score` (300–900) | Half of every live score | R² 0.84, mean error about 16 points |
+| Risk model | Low / Medium / High | `/model/predict-risk` only | 90% accuracy, macro F1 0.84 |
 
-| Category | Examples |
+These figures describe fit to **synthetic** data. They are not evidence of accuracy on real borrowers.
+
+### Logic Score inputs
+
+The Logic Score model trains on the New-to-Credit borrowers only and uses signals the app can observe:
+
+| Category | Inputs |
 |---|---|
-| **Bureau / Credit History** | credit_utilization_pct, num_defaults, missed_payments_24m, credit_mix_score |
-| **Alternate Data ★** | upi_monthly_txn_count, mobile_bill_ontime_pct, utility_bill_ontime_pct, gst_compliance_score |
-| **Income & Employment** | monthly_income_inr, employment_type, work_experience_years |
-| **Financial Behaviour** | savings_rate_pct, bank_balance_avg_3m, debt_to_income_ratio |
-| **Loan Request** | loan_amount_requested_inr, loan_tenure_months, loan_to_income_ratio |
-| **Demographics** | age, state, residence_type, education_level |
+| **Income and balances** | monthly income, 3-month average balance, savings rate |
+| **UPI activity** | monthly transaction count and value |
+| **Payment discipline** | mobile, utility and rent payment timeliness, GST filing consistency |
+| **Debt** | EMI to income ratio |
 
-> ★ Alternate data columns are the core differentiator — they enable scoring of New-to-Credit (NTC) borrowers who have zero bureau history.
-
-### Model Targets
-
-| Target | Type | Values |
-|---|---|---|
-| `credit_score` | Regression | 300 – 900 |
-| `loan_decision` | Classification (4-class) | Approved / Conditionally Approved / Under Review / Rejected |
+Identifiers, gender, marital status and columns that reveal the lending outcome are excluded from both
+models. The dataset's 4-class `loan_decision` is not predicted: it judges loan requests averaging about
+₹38 lakh, far above the limits this app recommends.
 
 ---
 
@@ -225,18 +221,22 @@ Base URL: `http://127.0.0.1:8000`
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | Service health check |
-| `POST` | `/score` | Submit applicant data, receive Logic Score + decision |
-| `POST` | `/score/simulate` | What-If simulation — predict score under changed inputs |
-| `GET` | `/marketplace/offers` | Fetch matched lender offers for a given score |
+| `POST` | `/parse/statement` | Upload a PDF or CSV statement, receive signals ready for `/score` |
+| `POST` | `/score` | Submit applicant signals, receive Logic Score, risk level and loan range |
+| `POST` | `/score/demo/{persona_id}` | Score a demo persona: `raju`, `priya` or `mohammed` |
+| `POST` | `/simulate/what-if` | What-if simulation used by the app |
+| `POST` | `/score/simulate` | Estimate the score change between two sets of signals |
+| `GET` | `/marketplace/offers` | Fetch sample lender offers for a given score |
 | `POST` | `/auth/register` | Create an account. Always issued the `analyst` role |
 | `POST` | `/auth/login` | Exchange credentials for a signed access token |
+| `POST` | `/model/predict-risk` | Predict a low / medium / high risk category |
 | `GET` | `/model/datasets` | List datasets `/model/train` accepts — **admin only** |
 | `POST` | `/model/train` | Trigger model retraining — **admin only** |
 
 ### Authentication
 
-Accounts are stored in SQLite with scrypt-hashed passwords. `/auth/login`
-returns a short-lived HS256 JWT; send it as `Authorization: Bearer <token>`.
+Accounts are stored in SQLite with bcrypt-hashed passwords. `/auth/login`
+returns a session token valid for 8 hours; send it as `Authorization: Bearer <token>`.
 
 Two roles: `analyst` (default) and `admin`. Registration never grants `admin`
 — promote a user deliberately, or create one directly:
@@ -264,23 +264,47 @@ Full interactive docs at `/docs` (Swagger UI) or `/redoc`.
 
 ##  AI Agent Pipeline
 
-When an applicant is scored, cred-ible runs a four-agent analysis pipeline:
+When an applicant is scored, four agents run in parallel:
 
 ```
-1. Income Agent        → Validates income signals (UPI flow vs declared income)
-2. Repayment Agent     → Analyses bill payment history and DPD flags
-3. Lifestyle Agent     → Interprets spending patterns and savings behaviour
-4. Compliance Agent    → Checks GST filing regularity for business applicants
+1. Income Agent        → UPI consistency, income stability, tenure and income proof
+2. Repayment Agent     → Rent, utility and EMI payment discipline
+3. Lifestyle Agent     → Mobile recharge regularity, app usage and spending diversity
+4. Compliance Agent    → Prohibited attributes, GST irregularity and fraud indicators
 ```
 
-Each agent contributes a sub-score that feeds into the final Logic Score, and produces an explainable reason code visible in the UI.
+The agents use fixed rules by default and can use an LLM when one is configured (see
+[backend/README.md](backend/README.md)).
+
+**How the final score is built**
+
+1. Income (40%), repayment (40%) and lifestyle (20%) are combined into an agent score out of 100.
+2. That is averaged 50/50 with the trained Logic Score model.
+3. The compliance penalty is subtracted, and the result is scaled to 300–900.
+
+If the model file is missing, scoring continues on the agents alone.
+
+**Signals that a statement does not show**
+
+Rent, GST, EMI and utility behaviour are measured from matching payments in the statement. A payment
+counts as late when it lands more than 5 days after its usual date, because statements do not show due
+dates. Missed GST filings are inferred from missing GST payments, so a nil return looks like a missed one.
+Anything not visible, such as cash rent or app usage, is scored neutrally and listed as a parser warning.
 
 ---
 
-##  Datasets
+## Datasets
 
-| File | Rows | Description |
-|---|---|---|
+The datasets were removed from the working tree to keep it small. All are synthetic and can be restored
+with `git restore --source <commit> -- <file>`.
+
+| File | Commit | Rows | Description |
+|---|---|---|---|
+| `50kborr.csv` | `2de7188` | 50,000 | Primary training dataset: 50 columns, 10,795 New-to-Credit borrowers |
+| `1000bor.csv` | `19c6fbc` | 1,000 | Earlier training dataset, risk model only |
+| `credit_score_demo_100b_5yr.xlsx` | `90ccfb5` | 100 | Business credit workbook covering 5 years, risk model only |
+
+---|---|---|
 | `1000bor.csv` / `.xlsx` | 1,000 | Initial training dataset |
 | `50kborr.csv` | 50,000 | Primary training dataset (50 features, 2 targets) |
 | `credit_demo_dataset.xlsx` | ~100 | Quick demo / smoke-test dataset |

@@ -49,13 +49,13 @@ export function ScoreBreakdown({ response }: { response: ScoreResponse }) {
 
   return (
     <div className="flex flex-col gap-6 h-full">
-      <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl relative overflow-hidden flex-1 p-6">
+      <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl relative overflow-hidden p-6">
         <div className="absolute left-0 top-6 bottom-6 w-1 bg-indigo-400/80 rounded-r-lg" />
         <h2 className="font-bold text-xl mb-3 text-white pl-3">Executive Summary</h2>
         <p className="text-sm text-slate-400 pl-3 leading-relaxed">{response.explanation}</p>
       </SurfaceTile>
 
-      <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl flex-1 p-6">
+      <SurfaceTile className="bg-slate-900/50 border border-slate-800/80 rounded-2xl flex-1 shrink-0 p-6">
         <div className="flex items-start justify-between mb-1">
           <h2 className="font-bold text-xl text-white">Data Composition</h2>
           <svg

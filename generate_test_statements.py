@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 import random
@@ -57,10 +57,17 @@ def _fmt(value: int) -> str:
 
 
 def _append(rows: list[TransactionRow], tx_date: date, narration: str, debit: int, credit: int) -> None:
-    prev = rows[-1].balance if rows else 15_000
-    bal = max(0, prev + credit - debit)
     rows.append(TransactionRow(tx_date=tx_date, narration=narration,
-                               debit=max(0, debit), credit=max(0, credit), balance=bal))
+                               debit=max(0, debit), credit=max(0, credit), balance=0))
+
+
+def _with_running_balance(rows: list[TransactionRow], opening_balance: int = 15_000) -> list[TransactionRow]:
+    balanced: list[TransactionRow] = []
+    balance = opening_balance
+    for row in rows:
+        balance += row.credit - row.debit
+        balanced.append(replace(row, balance=balance))
+    return balanced
 
 
 def _gen_raju(rows: list[TransactionRow], ms: date, rng: random.Random) -> None:
@@ -119,7 +126,7 @@ def generate_transactions(persona: PersonaConfig, months: int = 6) -> list[Trans
     for offset in reversed(range(months)):
         gen(rows, _month_anchor(offset), rng)
     rows.sort(key=lambda r: r.tx_date)
-    return rows
+    return _with_running_balance(rows)
 
 
 def to_sbi_frame(rows: list[TransactionRow]) -> pd.DataFrame:

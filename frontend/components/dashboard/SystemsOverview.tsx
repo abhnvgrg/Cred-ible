@@ -6,7 +6,7 @@ export function SystemsOverview() {
         <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl font-extrabold text-white mb-2">Systems Overview</h1>
-            <p className="text-slate-400">Monitor your agentic credit assessment infrastructure.</p>
+            <p className="text-slate-400">Sample figures for illustration. Score a borrower to see real results.</p>
           </div>
           <div className="flex items-center gap-3">
              <ActionLink href="/intake" className="text-sm bg-indigo-500 hover:bg-indigo-400 text-white border-0">
@@ -53,9 +53,9 @@ export function SystemsOverview() {
               {/* Mock Bar Chart */}
               {Array.from({length: 14}).map((_, i) => (
                 <div key={i} className="w-full flex justify-center group relative h-full items-end">
-                    <div className="w-full max-w-[32px] bg-indigo-500/20 hover:bg-indigo-500/50 rounded-t-sm transition-all" style={{ height: (30 + (i % 5) * 10 + Math.random() * 20) + "%" }}>
+                    <div className="w-full max-w-[32px] bg-indigo-500/20 hover:bg-indigo-500/50 rounded-t-sm transition-all" style={{ height: (30 + (i % 5) * 10 + (i * 7) % 20) + "%" }}>
                        <div className="absolute -top-8 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 bg-slate-800 text-xs px-2 py-1 rounded transition-opacity pointer-events-none">
-                         {Math.floor(200 + Math.random() * 400)}
+                         {200 + (i * 137) % 400}
                        </div>
                     </div>
                 </div>

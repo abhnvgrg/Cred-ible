@@ -38,38 +38,47 @@ class RentalSignal(BaseModel):
 
 
 class UtilitySignal(BaseModel):
-    electricity_on_time_ratio: float = Field(ge=0, le=1)
-    water_on_time_ratio: float = Field(ge=0, le=1)
+    electricity_on_time_ratio: float | None = Field(default=None, ge=0, le=1)
+    water_on_time_ratio: float | None = Field(default=None, ge=0, le=1)
     average_monthly_total_inr: float = Field(ge=0, le=200_000)
-    payment_months_observed: int = Field(ge=1, le=120)
+    payment_months_observed: int = Field(ge=0, le=120)
 
 
 class MobileAppSignal(BaseModel):
-    recharge_frequency_per_month: float = Field(ge=0, le=30)
-    average_recharge_value_inr: float = Field(ge=0, le=10_000)
-    consistency_score: float = Field(ge=0, le=1)
-    finance_app_usage_score: float = Field(ge=0, le=1)
-    risky_app_usage_score: float = Field(ge=0, le=1)
-    monthly_data_usage_gb: float = Field(ge=0, le=500)
+    recharge_frequency_per_month: float | None = Field(default=None, ge=0, le=30)
+    average_recharge_value_inr: float | None = Field(default=None, ge=0, le=10_000)
+    consistency_score: float | None = Field(default=None, ge=0, le=1)
+    finance_app_usage_score: float | None = Field(default=None, ge=0, le=1)
+    risky_app_usage_score: float | None = Field(default=None, ge=0, le=1)
+    monthly_data_usage_gb: float | None = Field(default=None, ge=0, le=500)
 
 
 class EmploymentSignal(BaseModel):
     employment_type: EmploymentType
     monthly_income_inr: float = Field(ge=0, le=5_000_000)
     income_stability_score: float = Field(ge=0, le=1)
-    months_in_current_work: int = Field(ge=0, le=480)
+    months_in_current_work: int | None = Field(default=None, ge=0, le=480)
     income_proof_type: IncomeProofType
 
 
+class FinancialSignal(BaseModel):
+    bank_balance_avg_3m_inr: float | None = None
+    savings_rate_pct: float | None = Field(default=None, ge=-100, le=100)
+    emi_to_income_ratio: float | None = Field(default=None, ge=0)
+
+
 class BorrowerSignalInput(BaseModel):
+    """Optional signals left as None were not observed and are scored neutrally."""
+
     borrower_name: str = Field(min_length=1, max_length=100)
     upi: UPISignal
     gst: GSTSignal | None = None
-    rent: RentalSignal
+    rent: RentalSignal | None = None
     mobile: MobileAppSignal
     utilities: UtilitySignal
     employment: EmploymentSignal
-    existing_emi_on_time_ratio: float = Field(default=1, ge=0, le=1)
+    existing_emi_on_time_ratio: float | None = Field(default=None, ge=0, le=1)
+    financials: FinancialSignal | None = None
     declared_attributes: dict[str, str] = Field(default_factory=dict)
 
 
@@ -94,6 +103,11 @@ class AgentBreakdown(BaseModel):
     compliance: ComplianceStatus
 
 
+class ModelAssessment(BaseModel):
+    score: int = Field(ge=300, le=900)
+    trained_at_utc: str
+
+
 class ScoreResponse(BaseModel):
     final_score: int = Field(ge=300, le=900)
     risk_level: FraudRiskLevel
@@ -109,6 +123,8 @@ class ScoreResponse(BaseModel):
     processing_time_ms: int = Field(ge=0)
     disclaimer: str
     agent_outputs: dict[str, AgentScoreOutput | ComplianceAgentOutput]
+    model_assessment: ModelAssessment | None = None
+    model_weight: float = Field(default=0, ge=0, le=1)
 
 
 class LoginRequest(BaseModel):

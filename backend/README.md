@@ -21,10 +21,11 @@ This backend service is built with FastAPI and provides credit scoring, authenti
 
 ## Training the model
 
-Use the training script to build or refresh the model from Excel data.
+Trained models are included in `artifacts/`. To retrain, restore the dataset from git history first:
 
 ```powershell
-python train_model.py --dataset ..\credit_demo_dataset.xlsx
+git restore --source 2de7188 -- ../50kborr.csv
+python train_model.py --dataset ../50kborr.csv
 ```
 
 ## Parallel specialist orchestration

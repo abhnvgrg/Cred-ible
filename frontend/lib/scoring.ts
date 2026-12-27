@@ -31,38 +31,46 @@ export interface RentalSignal {
 }
 
 export interface UtilitySignal {
-  electricity_on_time_ratio: number;
-  water_on_time_ratio: number;
+  electricity_on_time_ratio: number | null;
+  water_on_time_ratio: number | null;
   average_monthly_total_inr: number;
   payment_months_observed: number;
 }
 
 export interface MobileAppSignal {
-  recharge_frequency_per_month: number;
-  average_recharge_value_inr: number;
-  consistency_score: number;
-  finance_app_usage_score: number;
-  risky_app_usage_score: number;
-  monthly_data_usage_gb: number;
+  recharge_frequency_per_month: number | null;
+  average_recharge_value_inr: number | null;
+  consistency_score: number | null;
+  finance_app_usage_score: number | null;
+  risky_app_usage_score: number | null;
+  monthly_data_usage_gb: number | null;
 }
 
 export interface EmploymentSignal {
   employment_type: EmploymentType;
   monthly_income_inr: number;
   income_stability_score: number;
-  months_in_current_work: number;
+  months_in_current_work: number | null;
   income_proof_type: IncomeProofType;
 }
 
+export interface FinancialSignal {
+  bank_balance_avg_3m_inr: number | null;
+  savings_rate_pct: number | null;
+  emi_to_income_ratio: number | null;
+}
+
+/** Signals set to null were not observed and are scored neutrally. */
 export interface BorrowerSignalInput {
   borrower_name: string;
   upi: UPISignal;
   gst: GSTSignal | null;
-  rent: RentalSignal;
+  rent: RentalSignal | null;
   mobile: MobileAppSignal;
   utilities: UtilitySignal;
   employment: EmploymentSignal;
-  existing_emi_on_time_ratio: number;
+  existing_emi_on_time_ratio: number | null;
+  financials?: FinancialSignal | null;
   declared_attributes: Record<string, string>;
 }
 
@@ -102,6 +110,8 @@ export interface ScoreResponse {
   processing_time_ms: number;
   disclaimer: string;
   agent_outputs: Record<string, AgentScoreOutput | ComplianceAgentOutput>;
+  model_assessment?: { score: number; trained_at_utc: string } | null;
+  model_weight?: number;
 }
 
 export interface StoredScoreResult {
@@ -187,11 +197,13 @@ export interface ParseStatementResult {
   upi_inactive: boolean;
   parser_warnings: string[];
   data_quality_audit: DataQualityAuditResult;
+  borrower_signals: BorrowerSignalInput;
 }
 
 const INTAKE_PAYLOAD_KEY = "cred-ible:intake-payload:v1";
 const SCORE_RESULT_KEY = "cred-ible:score-result:v1";
-const PARSED_STATEMENT_KEY = "cred-ible:parsed-statement:v1";
+const PARSED_STATEMENT_KEY = "cred-ible:parsed-statement:v2";
+export const SIMULATION_RESULT_KEY = "cred-ible:simulation-result:v1";
 
 function setSessionStorageValue(key: string, value: string): boolean {
   if (typeof window === "undefined") return false;
@@ -330,14 +342,14 @@ function isBorrowerSignalInputValue(value: unknown): value is BorrowerSignalInpu
   const hasRequiredNestedObjects =
     isRecord(value.upi) &&
     (value.gst === null || value.gst === undefined || isRecord(value.gst)) &&
-    isRecord(value.rent) &&
+    (value.rent === null || isRecord(value.rent)) &&
     isRecord(value.mobile) &&
     isRecord(value.utilities) &&
     isRecord(value.employment);
 
   return (
     typeof value.borrower_name === "string" &&
-    typeof value.existing_emi_on_time_ratio === "number" &&
+    (value.existing_emi_on_time_ratio === null || typeof value.existing_emi_on_time_ratio === "number") &&
     hasRequiredNestedObjects &&
     isRecord(value.declared_attributes)
   );
@@ -368,8 +380,11 @@ export function loadIntakePayload(): BorrowerSignalInput | null {
   return isBorrowerSignalInputValue(parsed) ? parsed : null;
 }
 
-export function clearIntakePayload(): void {
+/** Removes the previous borrower's statement data so it cannot appear beside a new score. */
+export function clearStatementData(): void {
   removeSessionStorageValue(INTAKE_PAYLOAD_KEY);
+  removeSessionStorageValue(PARSED_STATEMENT_KEY);
+  removeSessionStorageValue(SIMULATION_RESULT_KEY);
 }
 
 export function saveScoreResult(result: StoredScoreResult): boolean {
@@ -464,7 +479,8 @@ function isParseStatementResult(value: unknown): value is ParseStatementResult {
     typeof value.upi_inactive === "boolean" &&
     Array.isArray(value.parser_warnings) &&
     value.parser_warnings.every((item) => typeof item === "string") &&
-    isDataQualityAuditResult(value.data_quality_audit)
+    isDataQualityAuditResult(value.data_quality_audit) &&
+    isBorrowerSignalInputValue(value.borrower_signals)
   );
 }
 

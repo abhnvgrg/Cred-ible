@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from . import BorrowerSignalInput
+
 
 ParseEmploymentType = Literal["salaried", "freelance", "self_employed"]
 
@@ -137,6 +139,7 @@ class ParseResponse(BaseModel):
     upi_inactive: bool = False
     parser_warnings: list[str] = Field(default_factory=list)
     data_quality_audit: DataQualityAuditResponse
+    borrower_signals: BorrowerSignalInput
 
 
 class ParsePersonaSet(BaseModel):

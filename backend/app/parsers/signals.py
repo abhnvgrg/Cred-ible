@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from .base import ParsedTransaction
+from .keywords import compile_keywords
 
 
 UPI_KEYWORDS = ("upi/", "upi-", "phonepe", "gpay", "paytm", "bhim")
@@ -37,7 +38,7 @@ UTILITY_KEYWORDS = (
     "wbsedcl",
     "jio",
     "airtel",
-    " vi ",
+    "vi",
     "bsnl",
     "mahanagar gas",
     "igl",
@@ -60,6 +61,10 @@ INTERNAL_TRANSFER_KEYWORDS = (
     "own account",
     "neft to self",
 )
+
+
+_UTILITY_RE = compile_keywords(UTILITY_KEYWORDS)
+_MOBILE_RECHARGE_RE = compile_keywords(MOBILE_RECHARGE_KEYWORDS)
 
 
 @dataclass(frozen=True)
@@ -112,13 +117,12 @@ def _is_internal_transfer(narration: str, borrower_name: str) -> bool:
 
 
 def _is_utility(narration: str, amount: int) -> bool:
-    lowered = narration.lower()
     if amount < 200 or amount > 15_000:
         return False
-    return any(keyword in lowered for keyword in UTILITY_KEYWORDS)
+    return bool(_UTILITY_RE.search(narration))
 
 
-def _utility_timeliness_score(day_of_month: int) -> float:
+def utility_timeliness_score(day_of_month: int) -> float:
     if day_of_month <= 15:
         return 1.0
     if day_of_month > 20:
@@ -126,11 +130,10 @@ def _utility_timeliness_score(day_of_month: int) -> float:
     return 0.5
 
 
-def _is_mobile_recharge(narration: str, amount: int) -> bool:
-    lowered = narration.lower()
+def is_mobile_recharge(narration: str, amount: int) -> bool:
     if amount <= 0 or amount > 3_500:
         return False
-    return any(keyword in lowered for keyword in MOBILE_RECHARGE_KEYWORDS)
+    return bool(_MOBILE_RECHARGE_RE.search(narration))
 
 
 def _to_frame(transactions: list[ParsedTransaction]) -> pd.DataFrame:
@@ -154,7 +157,8 @@ def _to_frame(transactions: list[ParsedTransaction]) -> pd.DataFrame:
     frame["txn_amount_abs"] = frame["debit"] + frame["credit"]
     frame["is_upi"] = frame["narration"].apply(_is_upi)
     frame["merchant"] = frame["narration"].apply(_extract_merchant)
-    return frame.sort_values("date")
+    # Stable: same-day rows must keep statement order or balances stop adding up.
+    return frame.sort_values("date", kind="stable")
 
 
 def _monthly_credit_regularity(monthly_credits: pd.Series) -> float:
@@ -296,7 +300,7 @@ def derive_signals(
     if frame["balance"].notna().any():
         balance_monthly = (
             frame.dropna(subset=["balance"])
-            .sort_values("date")
+            .sort_values("date", kind="stable")
             .groupby("month")["balance"]
             .last()
             .reindex(month_labels)
@@ -319,7 +323,7 @@ def derive_signals(
 
     utility_rows = frame[
         frame.apply(
-            lambda row: _is_utility(str(row["narration"]), int(row["txn_amount_abs"])),
+            lambda row: _is_utility(str(row["narration"]), int(row["debit"])),
             axis=1,
         )
     ]
@@ -327,12 +331,12 @@ def derive_signals(
         utility_bill_ontime_pct = 0.0
     else:
         utility_bill_ontime_pct = float(
-            utility_rows["date"].dt.day.apply(_utility_timeliness_score).mean() * 100.0
+            utility_rows["date"].dt.day.apply(utility_timeliness_score).mean() * 100.0
         )
 
     recharge_rows = frame[
         frame.apply(
-            lambda row: _is_mobile_recharge(str(row["narration"]), int(row["txn_amount_abs"])),
+            lambda row: is_mobile_recharge(str(row["narration"]), int(row["debit"])),
             axis=1,
         )
     ]

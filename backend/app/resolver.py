@@ -1,33 +1,25 @@
 from __future__ import annotations
 
+from .agents import UNOBSERVED
 from .schemas import (
     AgentBreakdown,
     AgentScoreOutput,
     BorrowerSignalInput,
     ComplianceAgentOutput,
+    ModelAssessment,
     ScoreResponse,
 )
+from .score_bands import internal_from_score, loan_band, risk_level, score_from_internal
 
 CONFIDENCE_WEIGHT = {"high": 1.0, "medium": 0.7, "low": 0.4}
 COMPONENT_WEIGHTS = {"income": 0.4, "repayment": 0.4, "lifestyle": 0.2}
+# Share of the pre-penalty score taken from the trained model when it is available.
+MODEL_WEIGHT = 0.5
 DISCLAIMER = "This score is indicative and not a guarantee of creditworthiness."
 
 
 def _clamp01(value: float) -> float:
     return max(0.0, min(1.0, value))
-
-
-def _scale_to_credit_band(score_0_100: float) -> int:
-    scaled = int(round(300 + (max(0.0, min(100.0, score_0_100)) * 5.5)))
-    return max(300, min(850, scaled))
-
-
-def _risk_level_from_score(score: int) -> str:
-    if score >= 760:
-        return "low"
-    if score >= 620:
-        return "medium"
-    return "high"
 
 
 def _format_inr(value: int) -> str:
@@ -46,31 +38,21 @@ def _format_inr(value: int) -> str:
     return f"₹{','.join(groups + [last_three])}"
 
 
-def _base_loan_band(final_score: int) -> tuple[int, int]:
-    if final_score < 500:
-        return (20_000, 50_000)
-    if final_score < 650:
-        return (50_000, 150_000)
-    if final_score < 750:
-        return (150_000, 300_000)
-    if final_score < 820:
-        return (220_000, 450_000)
-    return (300_000, 650_000)
-
-
 def _loan_limit_from_profile(final_score: int, payload: BorrowerSignalInput) -> str:
-    base_min, base_max = _base_loan_band(final_score)
+    base_min, base_max = loan_band(final_score)
     monthly_income = payload.employment.monthly_income_inr
     income_factor = 0.8 + min(0.8, monthly_income / 150_000)
+    rent = payload.rent
+    emi_ratio = payload.existing_emi_on_time_ratio
+    rent_ratio = rent.on_time_payment_ratio if rent else UNOBSERVED
     stability_factor = 0.9 + (
-        ((payload.employment.income_stability_score + payload.rent.on_time_payment_ratio) / 2) * 0.2
+        ((payload.employment.income_stability_score + rent_ratio) / 2) * 0.2
     )
-    stress_penalty = min(
-        0.28,
-        (payload.rent.longest_gap_months * 0.025)
-        + (payload.rent.late_payments_last_24m * 0.008)
-        + max(0.0, 0.95 - payload.existing_emi_on_time_ratio) * 0.5,
+    rent_stress = (
+        (rent.longest_gap_months * 0.025) + (rent.late_payments_last_24m * 0.008) if rent else 0.0
     )
+    emi_stress = max(0.0, 0.95 - emi_ratio) * 0.5 if emi_ratio is not None else 0.0
+    stress_penalty = min(0.28, rent_stress + emi_stress)
     profile_multiplier = max(0.75, min(1.75, income_factor * stability_factor * (1 - stress_penalty)))
 
     adjusted_min = int(round(base_min * profile_multiplier))
@@ -181,11 +163,12 @@ def _derive_risk_factors(
     for flag in compliance.flags:
         candidates.append((1.0, flag))
 
-    if payload.existing_emi_on_time_ratio < 0.95:
+    emi_ratio = payload.existing_emi_on_time_ratio
+    if emi_ratio is not None and emi_ratio < 0.95:
         candidates.append(
             (
-                min(0.9, 0.7 + ((0.95 - payload.existing_emi_on_time_ratio) * 2)),
-                f"Existing EMI on-time ratio is {payload.existing_emi_on_time_ratio:.2f}, indicating tighter repayment buffer.",
+                min(0.9, 0.7 + ((0.95 - emi_ratio) * 2)),
+                f"Existing EMI on-time ratio is {emi_ratio:.2f}, indicating tighter repayment buffer.",
             )
         )
     if payload.upi.monthly_volume_trend_pct < 0:
@@ -209,6 +192,7 @@ def resolve_scores(
     lifestyle: AgentScoreOutput,
     compliance: ComplianceAgentOutput,
     processing_time_ms: int,
+    model_assessment: ModelAssessment | None = None,
 ) -> ScoreResponse:
     component_scores = {
         "income": income.score,
@@ -228,9 +212,19 @@ def resolve_scores(
     spread = max(component_scores.values()) - min(component_scores.values())
     compliance_penalty = _compliance_penalty(compliance)
 
-    final_internal = max(0.0, min(100.0, component_internal - compliance_penalty))
-    final_score = _scale_to_credit_band(final_internal)
-    risk_level = _risk_level_from_score(final_score)
+    model_weight = MODEL_WEIGHT if model_assessment else 0.0
+    blended_internal = component_internal
+    model_note = "The trained model was unavailable, so only the agents were used. "
+    if model_assessment:
+        model_internal = internal_from_score(model_assessment.score)
+        blended_internal = (component_internal * (1 - model_weight)) + (model_internal * model_weight)
+        model_note = (
+            f"The trained model scored {model_assessment.score}, and a {model_weight:.0%} model share "
+            f"gives a blended {blended_internal:.1f}/100. "
+        )
+
+    final_internal = max(0.0, min(100.0, blended_internal - compliance_penalty))
+    final_score = score_from_internal(final_internal)
     confidence = _resolved_confidence(
         [income, repayment, lifestyle],
         spread=spread,
@@ -253,13 +247,14 @@ def resolve_scores(
         f"Income={income.score}, repayment={repayment.score}, lifestyle={lifestyle.score}. "
         f"Weighted component score is {component_internal:.1f}/100 using weights "
         "income 40%, repayment 40%, lifestyle 20%. "
+        f"{model_note}"
         f"Compliance penalty is {compliance_penalty:.1f} points, producing final internal "
         f"{final_internal:.1f}/100 and credit score {final_score}."
     )
 
     return ScoreResponse(
         final_score=final_score,
-        risk_level=risk_level,
+        risk_level=risk_level(final_score),
         confidence=confidence,
         explanation=explanation,
         agent_breakdown=AgentBreakdown(
@@ -282,4 +277,6 @@ def resolve_scores(
             "lifestyle": lifestyle,
             "compliance": compliance,
         },
+        model_assessment=model_assessment,
+        model_weight=model_weight,
     )
