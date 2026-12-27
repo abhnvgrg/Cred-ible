@@ -1,4 +1,5 @@
 import { clearSessionToken, loadSessionToken } from "./auth";
+import { markBackendAwake, markBackendUnknown, waitForBackend } from "@/lib/backend-status";
 import { API_BASE_URL } from "@/lib/env";
 
 type QueryValue = string | number | boolean | null | undefined;
@@ -68,6 +69,9 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
   }
 
   try {
+    // The timeout below covers the request itself, not the time the backend needs to start.
+    await waitForBackend(abortController.signal);
+
     if (timeoutMs > 0) {
       timeoutHandle = setTimeout(() => abortController.abort(), timeoutMs);
     }
@@ -78,6 +82,10 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
       signal: abortController.signal,
       cache: requestInit.cache ?? "no-store"
     });
+
+    if (response.status < 500) {
+      markBackendAwake();
+    }
 
     if (!response.ok) {
       const bodyText = await response.text();
@@ -131,6 +139,10 @@ export async function apiFetch<T>(path: string, init: ApiRequestInit = {}): Prom
 
     return (await response.text()) as T;
   } catch (error) {
+    if (!(error instanceof ApiError) || error.status >= 500) {
+      markBackendUnknown();
+    }
+
     if (abortController.signal.aborted) {
       throw new Error("Request timed out while contacting Cred-ible API. Please retry.");
     }

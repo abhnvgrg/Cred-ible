@@ -7,7 +7,8 @@ import { loadOfflinePersonaPayload, scoreBorrowerOffline } from "@/lib/offline-s
 import type { BorrowerSignalInput, ScoreResponse } from "@/lib/scoring";
 import { clearStatementData, loadIntakePayload, saveScoreResult } from "@/lib/scoring";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { useBackendWaiting } from "@/lib/use-backend-waiting";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 type AgentStatus = "pending" | "running" | "done" | "error";
 
@@ -21,7 +22,8 @@ const AGENTS = [
 const MIN_DURATION_MS = 3200;
 const NAV_DELAY_MS = 600;
 const MISSING_PAYLOAD_REDIRECT_MS = 1800;
-const REQUEST_TIMEOUT_MS = 12000;
+// Longer than the 14 seconds the backend allows its optional LLM agents.
+const REQUEST_TIMEOUT_MS = 20000;
 
 function statusBadgeClass(status: AgentStatus): string {
   if (status === "done") return "bg-emerald-500/20 text-emerald-200";
@@ -80,6 +82,8 @@ function ProcessingPageContent() {
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [missingPayload, setMissingPayload] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const backendWaiting = useBackendWaiting();
+  const scoringRequest = useRef<AbortController | null>(null);
 
   const progressPercentage = useMemo(() => {
     if (error) return 100;
@@ -91,6 +95,8 @@ function ProcessingPageContent() {
   useEffect(() => {
     let cancelled = false;
     const timers: number[] = [];
+    const controller = new AbortController();
+    scoringRequest.current = controller;
 
     const persistResultAndNavigate = (
       response: ScoreResponse,
@@ -143,6 +149,7 @@ function ProcessingPageContent() {
           setStatusMessage("Reviewing income, payment, digital-consistency, and data-quality signals...");
           response = await apiFetch<ScoreResponse>(`/score/demo/${encodeURIComponent(persona)}`, {
             method: "POST",
+            signal: controller.signal,
             timeoutMs: REQUEST_TIMEOUT_MS
           });
         } else {
@@ -165,6 +172,7 @@ function ProcessingPageContent() {
           response = await apiFetch<ScoreResponse>("/score", {
             method: "POST",
             body: JSON.stringify(payload),
+            signal: controller.signal,
             timeoutMs: REQUEST_TIMEOUT_MS
           });
         }
@@ -215,6 +223,7 @@ function ProcessingPageContent() {
 
     return () => {
       cancelled = true;
+      controller.abort();
       timers.forEach((timer) => window.clearTimeout(timer));
     };
   }, [attempt, persona, router]);
@@ -250,6 +259,22 @@ function ProcessingPageContent() {
           );
         })}
       </section>
+
+      {backendWaiting ? (
+        <SurfaceTile>
+          <p className="headline text-lg font-bold">Don&apos;t want to wait?</p>
+          <p className="mt-2 text-sm muted">
+            You can see an offline estimate now. It leaves out the trained model, so the live score can differ.
+          </p>
+          <button
+            type="button"
+            className="btn-secondary mt-4 text-sm"
+            onClick={() => scoringRequest.current?.abort()}
+          >
+            Use an offline estimate
+          </button>
+        </SurfaceTile>
+      ) : null}
 
       {needsSignIn ? (
         <SignInPrompt
