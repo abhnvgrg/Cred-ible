@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 from datetime import timedelta
 
 import pytest
 
-from app import mailer, storage
+from app import database, mailer, storage
 from app.auth import authenticate, create_user
 from app.storage import StorageError, _token_fingerprint, hash_password, verify_password
 
@@ -206,7 +205,7 @@ def test_throttle_is_per_account(client, analyst_headers):
 
 
 def test_session_tokens_are_not_stored_in_the_clear(client, analyst_token):
-    with storage._get_connection() as conn:
+    with database.connect() as conn:
         rows = [dict(row) for row in conn.execute("SELECT * FROM sessions").fetchall()]
 
     assert rows
@@ -225,7 +224,7 @@ def test_expired_session_is_rejected(client):
     user = _make_user("expiring@example.com")
     record = storage.create_session(user.user_id, ttl_seconds=1)
 
-    with storage._get_connection() as conn:
+    with database.connect() as conn:
         conn.execute(
             "UPDATE sessions SET expires_at_utc = ? WHERE token_hash = ?",
             (
@@ -246,7 +245,7 @@ def test_deleted_account_invalidates_its_open_session(client):
     headers = {"Authorization": f"Bearer {record.session_token}"}
     assert client.get("/auth/me", headers=headers).status_code == 200
 
-    with storage._get_connection() as conn:
+    with database.connect() as conn:
         conn.execute("DELETE FROM users WHERE user_id = ?", (user.user_id,))
 
     assert client.get("/auth/me", headers=headers).status_code == 401
@@ -369,7 +368,7 @@ def test_reset_tokens_are_hashed_at_rest_and_single_use(client):
     _make_user("single.use@example.com")
     token = storage.create_password_reset("single.use@example.com")
 
-    with storage._get_connection() as conn:
+    with database.connect() as conn:
         stored = conn.execute("SELECT token_hash FROM password_resets").fetchall()
     assert all(row["token_hash"] != token for row in stored)
 
@@ -463,7 +462,7 @@ def test_sql_injection_in_login_does_not_bypass_authentication(client):
     )
     assert response.status_code == 401
 
-    with storage._get_connection() as conn:
+    with database.connect() as conn:
         assert isinstance(
             conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"], int
         )
@@ -474,8 +473,8 @@ def test_schema_constrains_roles_at_the_database_level():
     if user is None:
         pytest.skip("analyst fixture not created in this run")
 
-    with pytest.raises(sqlite3.IntegrityError):
-        with storage._get_connection() as conn:
+    with pytest.raises(database.IntegrityError):
+        with database.connect() as conn:
             conn.execute(
                 "UPDATE memberships SET role = 'root' WHERE user_id = ?",
                 (user.user_id,),
