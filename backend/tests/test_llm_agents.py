@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import http.client
 import io
 import json
+import logging
 import urllib.error
 
 import pytest
 
 from app import agents
 from app.agents import (
-    FALLBACK_FLAG_TEMPLATE,
-    _append_fallback_flag,
+    FALLBACK_NOTE,
     _chat_completion_json,
     _compliance_prompt,
     _env_enabled,
@@ -23,6 +24,8 @@ from app.agents import (
     income_stability_agent,
     run_all_agents,
 )
+from app.fixtures import load_personas
+from app.resolver import resolve_scores
 from app.schemas import AgentScoreOutput, ComplianceAgentOutput
 from tests.factories import strong_borrower, weak_borrower
 
@@ -373,6 +376,10 @@ async def test_the_llm_runner_is_given_the_configured_endpoint(monkeypatch):
         json.JSONDecodeError("bad", "doc", 0),
         KeyError("missing"),
         TypeError("wrong type"),
+        ConnectionResetError("dropped"),
+        http.client.RemoteDisconnected("no answer"),
+        http.client.IncompleteRead(b"half"),
+        urllib.error.HTTPError("https://llm.test", 429, "Too Many Requests", {}, None),
     ],
 )
 async def test_every_llm_failure_falls_back_to_rules(failure):
@@ -392,7 +399,7 @@ async def test_every_llm_failure_falls_back_to_rules(failure):
     assert 0 <= result.score <= 100
 
 
-async def test_a_fallback_is_disclosed_in_the_flags():
+async def test_a_fallback_is_disclosed_in_the_reasoning_and_not_the_flags():
     async def llm_runner(payload, **kwargs):
         raise urllib.error.URLError("down")
 
@@ -405,11 +412,12 @@ async def test_a_fallback_is_disclosed_in_the_flags():
         rules_runner=income_stability_agent,
     )
 
-    note = FALLBACK_FLAG_TEMPLATE.format(agent="income")
-    assert note in result.flags
+    rules = await income_stability_agent(strong_borrower())
+    assert FALLBACK_NOTE in result.reasoning
+    assert result.flags == rules.flags
 
 
-async def test_a_successful_llm_call_carries_no_fallback_flag():
+async def test_a_successful_llm_call_carries_no_fallback_note():
     async def llm_runner(payload, **kwargs):
         return scored()
 
@@ -422,10 +430,10 @@ async def test_a_successful_llm_call_carries_no_fallback_flag():
         rules_runner=income_stability_agent,
     )
 
-    assert not any("deterministic rules" in flag for flag in result.flags)
+    assert FALLBACK_NOTE not in result.reasoning
 
 
-async def test_the_flag_keeps_the_agents_own_flags():
+async def test_a_fallback_keeps_the_agents_own_flags():
     async def llm_runner(payload, **kwargs):
         raise ValueError("bad")
 
@@ -439,18 +447,11 @@ async def test_the_flag_keeps_the_agents_own_flags():
     )
     rules_only = await income_stability_agent(weak_borrower())
 
-    for flag in rules_only.flags:
-        assert flag in result.flags
+    assert rules_only.flags
+    assert result.flags == rules_only.flags
 
 
-async def test_the_flag_is_not_added_twice():
-    once = _append_fallback_flag(scored(), "income")
-    twice = _append_fallback_flag(once, "income")
-
-    assert once.flags == twice.flags
-
-
-async def test_a_compliance_fallback_is_also_disclosed(monkeypatch):
+async def test_a_compliance_fallback_is_disclosed_in_the_notes(monkeypatch):
     patch_urlopen(monkeypatch, error=urllib.error.URLError("down"))
 
     result = await _run_compliance_agent_with_fallback(
@@ -459,8 +460,48 @@ async def test_a_compliance_fallback_is_also_disclosed(monkeypatch):
         llm_config=llm_config(),
     )
 
+    rules = await compliance_and_fraud_agent(strong_borrower())
     assert isinstance(result, ComplianceAgentOutput)
-    assert any("deterministic rules" in flag for flag in result.flags)
+    assert FALLBACK_NOTE in result.notes
+    assert result.flags == rules.flags
+
+
+@pytest.mark.parametrize("persona_id", ["raju", "priya", "mohammed"])
+async def test_a_failed_llm_call_does_not_change_the_assessment(monkeypatch, persona_id):
+    payload = load_personas()[persona_id]
+
+    async def assess():
+        outputs = await run_all_agents(payload)
+        return resolve_scores(payload=payload, processing_time_ms=0, **outputs)
+
+    monkeypatch.delenv("CREDIBLE_LLM_ORCHESTRATION", raising=False)
+    with_rules = await assess()
+
+    monkeypatch.setenv("CREDIBLE_LLM_ORCHESTRATION", "true")
+    monkeypatch.setenv("CREDIBLE_LLM_API_KEY", "sk-test")
+    patch_urlopen(monkeypatch, error=urllib.error.URLError("down"))
+    with_failed_llm = await assess()
+
+    assert FALLBACK_NOTE in with_failed_llm.agent_outputs["income"].reasoning
+    assert with_failed_llm.model_dump(exclude={"agent_outputs"}) == with_rules.model_dump(
+        exclude={"agent_outputs"}
+    )
+
+
+async def test_the_log_names_the_failure_but_never_the_key(monkeypatch, caplog):
+    body = {"error": {"message": "Incorrect API key provided: sk-test.", "code": "invalid_api_key"}}
+    failure = urllib.error.HTTPError(
+        "https://llm.test", 401, "Unauthorized", {}, io.BytesIO(json.dumps(body).encode("utf-8"))
+    )
+    patch_urlopen(monkeypatch, error=failure)
+
+    with caplog.at_level(logging.WARNING):
+        await _run_compliance_agent_with_fallback(
+            strong_borrower(), llm_enabled=True, llm_config=llm_config()
+        )
+
+    assert "compliance agent failed: HTTP 401 invalid_api_key" in caplog.text
+    assert "sk-test" not in caplog.text
 
 
 async def test_compliance_uses_the_llm_when_it_answers(monkeypatch):
@@ -543,7 +584,7 @@ async def test_the_orchestrator_falls_back_when_the_llm_is_down(monkeypatch):
     rules = await income_stability_agent(strong_borrower())
 
     assert outputs["income"].score == rules.score
-    assert any("deterministic rules" in flag for flag in outputs["income"].flags)
+    assert FALLBACK_NOTE in outputs["income"].reasoning
 
 
 async def test_one_failing_agent_does_not_take_the_others_down(monkeypatch):
