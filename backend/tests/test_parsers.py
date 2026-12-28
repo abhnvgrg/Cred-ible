@@ -4,11 +4,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from app.fixtures import parsed_personas
 from app.parsers import parse_statement_file
 from app.parsers.base import ParsedTransaction, _rows_from_pdf_text
 from app.parsers.evidence import build_borrower_signals
 from app.parsers.signals import derive_signals
-from app.routes.parse import PERSONA_SIGNAL_SETS
 
 HEADER = "Date,Description,Debit,Credit,Balance\n"
 
@@ -91,7 +91,7 @@ def test_a_tampered_statement_is_still_flagged():
 
 
 def test_demo_personas_have_consistent_balances():
-    for persona in PERSONA_SIGNAL_SETS.personas:
+    for persona in parsed_personas().values():
         assert persona.response.data_quality_audit.parallel_balance_tracks is False
 
 

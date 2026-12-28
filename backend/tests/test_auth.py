@@ -82,7 +82,7 @@ def test_registration_returns_an_opaque_session_token(client):
     assert me.json()["user_id"] == body["user_id"]
 
 
-def test_self_registration_cannot_grant_admin(client):
+def test_self_registration_cannot_grant_admin(client, admin_door):
     response = client.post(
         "/auth/register",
         json={
@@ -98,7 +98,7 @@ def test_self_registration_cannot_grant_admin(client):
     assert response.json()["role"] == "analyst"
 
     headers = {"Authorization": f"Bearer {response.json()['session_token']}"}
-    assert client.post("/model/train", headers=headers).status_code == 403
+    assert admin_door.get("/admin", headers=headers).status_code == 403
 
 
 def test_duplicate_email_is_rejected(client):
@@ -412,42 +412,16 @@ def test_reset_rejects_an_unknown_token(client):
     assert response.status_code == 400
 
 
-def test_unauthenticated_caller_cannot_retrain_the_model(client):
-    assert client.post("/model/train").status_code in (401, 403)
+def test_an_admin_page_needs_an_admin(admin_door, admin_headers, analyst_headers):
+    assert admin_door.get("/admin").status_code in (401, 403)
+    assert admin_door.get("/admin", headers=analyst_headers).status_code == 403
+    assert admin_door.get("/admin", headers=admin_headers).status_code == 200
 
 
-def test_analyst_token_cannot_reach_an_admin_endpoint(client, analyst_headers):
-    assert client.post("/model/train", headers=analyst_headers).status_code == 403
-    assert client.get("/model/datasets", headers=analyst_headers).status_code == 403
-
-
-def test_revoked_admin_session_cannot_retrain(client, admin_token):
+def test_a_revoked_admin_session_opens_nothing(client, admin_door, admin_token):
     headers = {"Authorization": f"Bearer {admin_token}"}
     client.post("/auth/logout", headers=headers)
-    assert client.post("/model/train", headers=headers).status_code == 401
-
-
-@pytest.mark.parametrize(
-    "probe",
-    [
-        "/etc/passwd",
-        "C:/Windows/win.ini",
-        "../../../../etc/passwd",
-        "../50kborr.csv",
-        "....//....//etc/passwd",
-    ],
-)
-def test_traversal_attempts_are_rejected_for_admins_too(client, admin_headers, probe):
-    response = client.post(f"/model/train?dataset={probe}", headers=admin_headers)
-    assert response.status_code == 400
-    assert "not found at" not in response.text
-
-
-def test_dataset_registry_exposes_names_only(client, admin_headers):
-    response = client.get("/model/datasets", headers=admin_headers)
-    assert response.status_code == 200
-    for name in response.json()["datasets"]:
-        assert "/" not in name and "\\" not in name
+    assert admin_door.get("/admin", headers=headers).status_code == 401
 
 
 @pytest.mark.parametrize("path", ["/health", "/model/status", "/personas"])
@@ -484,13 +458,13 @@ def test_schema_constrains_roles_at_the_database_level():
 PROTECTED_ENDPOINTS = [
     ("post", "/score"),
     ("post", "/simulate/what-if"),
-    ("post", "/model/predict-risk"),
 ]
 
 PUBLIC_ENDPOINTS = [
     ("get", "/health"),
     ("get", "/personas"),
     ("get", "/model/status"),
+    ("get", "/model/card"),
     ("get", "/marketplace/offers"),
 ]
 

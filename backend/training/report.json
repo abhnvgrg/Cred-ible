@@ -1,0 +1,144 @@
+{
+  "loans": 681,
+  "missed": 75,
+  "auc": 0.88,
+  "auc_range": [
+    0.84,
+    0.917
+  ],
+  "rivals": {
+    "income alone": 0.535,
+    "lowest balance alone": 0.816,
+    "boosted trees on the same signals": 0.883
+  },
+  "later_loans": {
+    "tested_from": "1997-06-13",
+    "loans": 273,
+    "missed": 20,
+    "missed_expected": 30.3,
+    "auc": 0.919,
+    "auc_range": [
+      0.847,
+      0.975
+    ]
+  },
+  "finished_loans_auc": 0.886,
+  "running_loans_auc": 0.876,
+  "shuffled_outcomes_auc": 0.521,
+  "bands": {
+    "800 to 900": {
+      "people": 269,
+      "missed": 2,
+      "missed_share": 0.007,
+      "predicted_share": 0.009
+    },
+    "650 to 799": {
+      "people": 299,
+      "missed": 26,
+      "missed_share": 0.087,
+      "predicted_share": 0.077
+    },
+    "300 to 649": {
+      "people": 113,
+      "missed": 47,
+      "missed_share": 0.416,
+      "predicted_share": 0.438
+    }
+  },
+  "loan_size": {
+    "payment up to 20% of income": {
+      "people": 530,
+      "missed": 40,
+      "missed_share": 0.075
+    },
+    "payment above 20% of income": {
+      "people": 151,
+      "missed": 35,
+      "missed_share": 0.232
+    }
+  },
+  "groups": {
+    "women": {
+      "people": 347,
+      "missed": 0.115,
+      "average_score": 751,
+      "auc": 0.887,
+      "auc_range": [
+        0.828,
+        0.935
+      ],
+      "paid_but_scored_under_650": 0.098
+    },
+    "men": {
+      "people": 334,
+      "missed": 0.105,
+      "average_score": 751,
+      "auc": 0.876,
+      "auc_range": [
+        0.816,
+        0.928
+      ],
+      "paid_but_scored_under_650": 0.12
+    },
+    "under 30": {
+      "people": 208,
+      "missed": 0.111,
+      "average_score": 750,
+      "auc": 0.86,
+      "auc_range": [
+        0.771,
+        0.938
+      ],
+      "paid_but_scored_under_650": 0.119
+    },
+    "30 to 49": {
+      "people": 316,
+      "missed": 0.111,
+      "average_score": 752,
+      "auc": 0.87,
+      "auc_range": [
+        0.809,
+        0.919
+      ],
+      "paid_but_scored_under_650": 0.11
+    },
+    "50 and over": {
+      "people": 157,
+      "missed": 0.108,
+      "average_score": 751,
+      "auc": 0.936,
+      "auc_range": [
+        0.876,
+        0.979
+      ],
+      "paid_but_scored_under_650": 0.093
+    }
+  },
+  "variants": {
+    "after the loan": {
+      "auc": 0.892,
+      "average_change_in_score": 52,
+      "largest_gain": 469
+    },
+    "last 2 months": {
+      "auc": 0.692,
+      "average_change_in_score": 30,
+      "largest_gain": 394
+    },
+    "last 3 months": {
+      "auc": 0.821,
+      "average_change_in_score": 41,
+      "largest_gain": 343
+    },
+    "last month": {
+      "auc": 0.645,
+      "average_change_in_score": 22,
+      "largest_gain": 424
+    },
+    "parked money": {
+      "auc": 0.87,
+      "average_change_in_score": -23,
+      "largest_gain": 61
+    }
+  }
+}

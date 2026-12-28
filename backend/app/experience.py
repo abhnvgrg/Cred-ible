@@ -5,7 +5,6 @@ from typing import Any
 
 from . import storage
 
-from .resolver import COMPONENT_WEIGHTS
 from .schemas import (
     AgentBreakdown,
     ConfidenceLevel,
@@ -15,18 +14,14 @@ from .schemas import (
     WhatIfRequest,
     WhatIfResponse,
 )
-from .score_bands import clamp_score, internal_from_score, loan_band, risk_level, score_from_internal
+from .score_bands import clamp_score, internal_from_score, loan_band, risk_level
+from .scorecard import load_scorecard
 
 WHAT_IF_DISCLAIMER = "This score is indicative and not a guarantee of creditworthiness."
 MARKETPLACE_DISCLAIMER = (
     "Lenders and offers shown are illustrative samples matched to the score band. "
     "They are not live products and do not constitute sanctioned credit."
 )
-
-
-def _is_email_like(value: str) -> bool:
-    trimmed = value.strip()
-    return "@" in trimmed and "." in trimmed.split("@")[-1]
 
 
 def _primary_workspace(user: dict) -> tuple[str, str]:
@@ -38,181 +33,61 @@ def _primary_workspace(user: dict) -> tuple[str, str]:
     return primary.get("name", ""), primary.get("role", "analyst")
 
 
-def _clamp_component(value: float) -> int:
-    return max(0, min(100, int(round(value))))
+# What each slider improves, and what that means for the borrower.
+SLIDERS = {
+    "income": ("income_shift", "Steadier income", "Bring in a similar amount every month. Swings cost points even when the average is high."),
+    "repayment": ("compliance_boost", "No failed payments", "A single bounced payment or low-balance charge in six months costs more than any other habit."),
+    "lifestyle": ("debt_reduction", "A bigger cushion", "Keep half a month's income in the account and never let it run close to empty."),
+}
 
 
-def _component_internal(income: int, repayment: int, lifestyle: int) -> float:
-    return (
-        (income * COMPONENT_WEIGHTS["income"])
-        + (repayment * COMPONENT_WEIGHTS["repayment"])
-        + (lifestyle * COMPONENT_WEIGHTS["lifestyle"])
-    )
-
-
-def _derive_base_breakdown(payload: WhatIfRequest) -> tuple[int, int, int]:
-    provided = (
-        payload.base_income_score is not None
-        and payload.base_repayment_score is not None
-        and payload.base_lifestyle_score is not None
-    )
-    if provided:
-        return (
-            _clamp_component(payload.base_income_score or 0),
-            _clamp_component(payload.base_repayment_score or 0),
-            _clamp_component(payload.base_lifestyle_score or 0),
-        )
-
-    internal_score = internal_from_score(payload.base_score)
-    baseline_component = _clamp_component(internal_score)
-    return (baseline_component, baseline_component, baseline_component)
-
-
-def _scenario_confidence(
-    payload: WhatIfRequest,
-    base_breakdown_was_derived: bool,
-    baseline_penalty: float,
-) -> ConfidenceLevel:
-    confidence_value = 0.84 if not base_breakdown_was_derived else 0.7
-    scenario_magnitude = payload.income_shift + payload.compliance_boost + payload.debt_reduction
-    confidence_value -= min(0.22, scenario_magnitude / 90)
-    confidence_value -= min(0.12, baseline_penalty / 80)
-
-    if confidence_value >= 0.76:
+def _impact(points: int) -> str:
+    if points >= 30:
         return "high"
-    if confidence_value >= 0.5:
-        return "medium"
-    return "low"
-
-
-def _recommendation_impact(value: float) -> str:
-    if value >= 10:
-        return "high"
-    if value >= 5:
-        return "medium"
-    return "low"
-
-
-def _base_compliance_penalty(payload: WhatIfRequest) -> float:
-    status_penalty = 0.0
-    if payload.compliance_status == "review":
-        status_penalty = 6.0
-    elif payload.compliance_status == "fail":
-        status_penalty = 12.0
-    flag_penalty = min(18.0, payload.rbi_flags_count * 1.5)
-    return min(30.0, status_penalty + flag_penalty)
-
-
-def _shift_gain(shift: int, base_component: int, max_gain: float) -> float:
-    if shift <= 0:
-        return 0.0
-    normalized_shift = min(1.0, shift / 20)
-    headroom = max(0.0, min(1.0, (100 - base_component) / 100))
-    return max_gain * normalized_shift * (0.4 + (0.6 * headroom))
+    return "medium" if points >= 10 else "low"
 
 
 def run_what_if_simulation(payload: WhatIfRequest) -> WhatIfResponse:
+    """Each slider adds its number to one habit group's score out of 100.
+
+    The points follow from the scorecard, so this can never disagree with the score itself.
+    """
     started = time.perf_counter()
-    base_income, base_repayment, base_lifestyle = _derive_base_breakdown(payload)
-    base_breakdown_was_derived = (
-        payload.base_income_score is None
-        or payload.base_repayment_score is None
-        or payload.base_lifestyle_score is None
-    )
+    most = {group: 0 for group in SLIDERS}
+    for signal in load_scorecard().signals:
+        most[signal.group] += signal.points
 
-    income_gain = _shift_gain(payload.income_shift, base_income, max_gain=30.0)
-    compliance_repayment_gain = _shift_gain(payload.compliance_boost, base_repayment, max_gain=25.0)
-    compliance_lifestyle_gain = _shift_gain(payload.compliance_boost, base_lifestyle, max_gain=15.0)
-    debt_repayment_gain = _shift_gain(payload.debt_reduction, base_repayment, max_gain=35.0)
-    debt_income_gain = _shift_gain(payload.debt_reduction, base_income, max_gain=12.0)
-    debt_lifestyle_gain = _shift_gain(payload.debt_reduction, base_lifestyle, max_gain=8.0)
-
-    projected_income = _clamp_component(base_income + income_gain + debt_income_gain)
-    projected_repayment = _clamp_component(base_repayment + compliance_repayment_gain + debt_repayment_gain)
-    projected_lifestyle = _clamp_component(base_lifestyle + compliance_lifestyle_gain + debt_lifestyle_gain)
-
-    base_penalty = _base_compliance_penalty(payload)
-    penalty_relief = min(base_penalty, (payload.compliance_boost / 20) * min(12.0, base_penalty))
-    projected_penalty = max(0.0, base_penalty - penalty_relief)
-
-    base_model_internal = _component_internal(base_income, base_repayment, base_lifestyle) - base_penalty
-    projected_model_internal = (
-        _component_internal(projected_income, projected_repayment, projected_lifestyle) - projected_penalty
-    )
-    alignment = internal_from_score(payload.base_score) - base_model_internal
-    projected_internal = projected_model_internal + alignment
-    projected_score = score_from_internal(projected_internal)
-
-    if payload.income_shift == 0 and payload.compliance_boost == 0 and payload.debt_reduction == 0:
-        projected_score = payload.base_score
-
-    delta = projected_score - payload.base_score
-    confidence = _scenario_confidence(payload, base_breakdown_was_derived, baseline_penalty=base_penalty)
-    base_risk = risk_level(payload.base_score)
-    projected_risk = risk_level(projected_score)
-
-    component_impacts = {
-        "income": projected_income - base_income,
-        "repayment": projected_repayment - base_repayment,
-        "lifestyle": projected_lifestyle - base_lifestyle,
+    given = {group: getattr(payload, f"base_{group}_score") for group in SLIDERS}
+    average = round(internal_from_score(payload.base_score))
+    base = {group: average if score is None else score for group, score in given.items()}
+    projected = {
+        group: min(100, base[group] + getattr(payload, slider)) for group, (slider, _, _) in SLIDERS.items()
     }
-    if projected_penalty <= 2.0 and payload.compliance_status in {"pass", None}:
-        projected_compliance = "pass"
-    elif projected_penalty <= 6.0 and payload.compliance_boost >= 12:
-        projected_compliance = "pass"
-    elif payload.compliance_status == "fail" and projected_penalty > 8.0:
-        projected_compliance = "fail"
-    else:
-        projected_compliance = "review"
+    gains = {group: round(most[group] * (projected[group] - base[group]) / 100) for group in SLIDERS}
+    projected_score = clamp_score(payload.base_score + sum(gains.values()))
+    delta = projected_score - payload.base_score
 
-    recommendations = [
-        WhatIfRecommendation(
-            title="Income stability uplift",
-            impact=_recommendation_impact(income_gain + debt_income_gain),
-            note=(
-                "Increase recurring verified inflows and reduce month-to-month volatility to improve the income component."
-            ),
-        ),
-        WhatIfRecommendation(
-            title="Compliance regularity",
-            impact=_recommendation_impact(compliance_repayment_gain + compliance_lifestyle_gain),
-            note=(
-                "Clearing compliance flags provides direct score uplift by lowering compliance penalty drag."
-            ),
-        ),
-        WhatIfRecommendation(
-            title="Debt stress reduction",
-            impact=_recommendation_impact(debt_repayment_gain),
-            note=(
-                "Lower utilization and smoother repayment cycles improve repayment resilience and score stability."
-            ),
-        ),
-    ]
-
+    best = max(gains, key=gains.__getitem__)
     explanation = (
-        f"Starting from {payload.base_score}, simulated adjustments produced a projected score of "
-        f"{projected_score} ({delta:+d}). Risk level moved from {base_risk} to {projected_risk}. "
-        f"Component impact: income {component_impacts['income']:+d}, repayment {component_impacts['repayment']:+d}, "
-        f"lifestyle {component_impacts['lifestyle']:+d}. Compliance penalty moved from {base_penalty:.1f} to {projected_penalty:.1f}."
+        f"These changes take the score from {payload.base_score} to {projected_score}. "
+        f"The biggest part, {gains[best]} points, comes from: {SLIDERS[best][1].lower()}."
+        if delta
+        else "Move a slider to see what it would do to the score."
     )
-
-    processing_time_ms = int((time.perf_counter() - started) * 1000)
     return WhatIfResponse(
         base_score=payload.base_score,
         projected_score=projected_score,
         score_delta=delta,
-        projected_risk_level=projected_risk,
-        confidence=confidence,
+        projected_risk_level=risk_level(projected_score),
+        confidence="medium" if None in given.values() else "high",
         explanation=explanation,
-        projected_breakdown=AgentBreakdown(
-            income=projected_income,
-            repayment=projected_repayment,
-            lifestyle=projected_lifestyle,
-            compliance=projected_compliance,
-        ),
-        component_impacts=component_impacts,
-        recommendations=recommendations,
-        processing_time_ms=processing_time_ms,
+        projected_breakdown=AgentBreakdown(**projected, compliance=payload.compliance_status or "pass"),
+        component_impacts={group: projected[group] - base[group] for group in SLIDERS},
+        recommendations=[
+            WhatIfRecommendation(title=title, impact=_impact(gains[group]), note=note)
+            for group, (_, title, note) in SLIDERS.items()
+        ],
+        processing_time_ms=int((time.perf_counter() - started) * 1000),
         disclaimer=WHAT_IF_DISCLAIMER,
     )
 

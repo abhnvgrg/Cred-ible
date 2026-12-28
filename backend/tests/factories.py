@@ -1,151 +1,88 @@
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 
-from app.schemas import (
-    AgentScoreOutput,
-    BorrowerSignalInput,
-    ComplianceAgentOutput,
-)
+from app.parsers.base import ParsedTransaction
+from app.schemas import BorrowerSignalInput, CashFlowSignal
 
-STRONG = {
-    "borrower_name": "Strong Borrower",
-    "upi": {
-        "transaction_frequency_per_month": 180,
-        "average_transaction_value_inr": 2400.0,
-        "merchant_diversity_score": 0.85,
-        "regularity_score": 0.92,
-        "months_of_history": 30,
-        "monthly_volume_trend_pct": 12.0,
-    },
-    "gst": {
-        "filing_frequency": "monthly",
-        "filing_consistency_score": 0.95,
-        "missed_filings_last_12m": 0,
-        "revenue_trend_pct": 18.0,
-        "is_applicable": True,
-    },
-    "rent": {
-        "rent_amount_inr": 18000.0,
-        "on_time_payment_ratio": 0.98,
-        "late_payments_last_24m": 0,
-        "tenancy_months": 36,
-        "longest_gap_months": 0,
-    },
-    "mobile": {
-        "recharge_frequency_per_month": 1.0,
-        "average_recharge_value_inr": 599.0,
-        "consistency_score": 0.93,
-        "finance_app_usage_score": 0.8,
-        "risky_app_usage_score": 0.02,
-        "monthly_data_usage_gb": 40.0,
-    },
-    "utilities": {
-        "electricity_on_time_ratio": 0.98,
-        "water_on_time_ratio": 0.97,
-        "average_monthly_total_inr": 2400.0,
-        "payment_months_observed": 30,
-    },
-    "employment": {
-        "employment_type": "salaried",
-        "monthly_income_inr": 95000.0,
-        "income_stability_score": 0.94,
-        "months_in_current_work": 48,
-        "income_proof_type": "salary_slip",
-    },
-    "existing_emi_on_time_ratio": 1.0,
-    "declared_attributes": {},
+HEALTHY = {
+    "months": 6.0,
+    "monthly_income_inr": 40_000.0,
+    "monthly_spend_inr": 36_000.0,
+    "lowest_balance_inr": 40_000.0,
+    "lowest_balance_on": date(2026, 9, 4),
+    "lowest_balance": 1.0,
+    "comfortable_days": 1.0,
+    "steady_income": 1.0,
+    "regular_payments": 0.25,
+    "shortfall_months": 0,
+    "balances_add_up": True,
 }
-
-WEAK = {
-    "borrower_name": "Weak Borrower",
-    "upi": {
-        "transaction_frequency_per_month": 12,
-        "average_transaction_value_inr": 180.0,
-        "merchant_diversity_score": 0.1,
-        "regularity_score": 0.15,
-        "months_of_history": 3,
-        "monthly_volume_trend_pct": -45.0,
-    },
-    "gst": {
-        "filing_frequency": "quarterly",
-        "filing_consistency_score": 0.2,
-        "missed_filings_last_12m": 7,
-        "revenue_trend_pct": -40.0,
-        "is_applicable": True,
-    },
-    "rent": {
-        "rent_amount_inr": 9000.0,
-        "on_time_payment_ratio": 0.35,
-        "late_payments_last_24m": 14,
-        "tenancy_months": 6,
-        "longest_gap_months": 5,
-    },
-    "mobile": {
-        "recharge_frequency_per_month": 6.0,
-        "average_recharge_value_inr": 49.0,
-        "consistency_score": 0.2,
-        "finance_app_usage_score": 0.05,
-        "risky_app_usage_score": 0.85,
-        "monthly_data_usage_gb": 2.0,
-    },
-    "utilities": {
-        "electricity_on_time_ratio": 0.4,
-        "water_on_time_ratio": 0.35,
-        "average_monthly_total_inr": 900.0,
-        "payment_months_observed": 5,
-    },
-    "employment": {
-        "employment_type": "freelance",
-        "monthly_income_inr": 12000.0,
-        "income_stability_score": 0.2,
-        "months_in_current_work": 3,
-        "income_proof_type": "self_declared",
-    },
-    "existing_emi_on_time_ratio": 0.4,
-    "declared_attributes": {},
+STRESSED = {
+    **HEALTHY,
+    "lowest_balance_inr": 0.0,
+    "lowest_balance": 0.0,
+    "comfortable_days": 0.1,
+    "steady_income": 0.0,
+    "regular_payments": 0.0,
+    "shortfall_months": 3,
+    "last_shortfall_on": date(2026, 11, 5),
 }
 
 
-def _merge(base: dict[str, Any], overrides: dict[str, Any]) -> dict[str, Any]:
-    merged = {key: (dict(value) if isinstance(value, dict) else value) for key, value in base.items()}
-    for key, value in overrides.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key].update(value)
-        else:
-            merged[key] = value
-    return merged
+def cash_flow(**overrides: Any) -> CashFlowSignal:
+    return CashFlowSignal(**{**HEALTHY, **overrides})
 
 
-def strong_borrower(**overrides: Any) -> BorrowerSignalInput:
-    return BorrowerSignalInput(**_merge(STRONG, overrides))
-
-
-def weak_borrower(**overrides: Any) -> BorrowerSignalInput:
-    return BorrowerSignalInput(**_merge(WEAK, overrides))
-
-
-def agent_score(
-    score: int = 70,
-    confidence: str = "high",
-    flags: list[str] | None = None,
-) -> AgentScoreOutput:
-    return AgentScoreOutput(
-        score=score,
-        confidence=confidence,
-        reasoning="Synthetic agent output used by the test suite.",
-        flags=flags or [],
+def borrower(flow: CashFlowSignal | None = None, **overrides: Any) -> BorrowerSignalInput:
+    """A borrower as the statement parser returns one. Only cash_flow is scored."""
+    return BorrowerSignalInput(
+        **{
+            "borrower_name": "Asha Rao",
+            "upi": {
+                "transaction_frequency_per_month": 40,
+                "average_transaction_value_inr": 600,
+                "merchant_diversity_score": 0.5,
+                "regularity_score": 0.8,
+                "months_of_history": 6,
+                "monthly_volume_trend_pct": 0,
+            },
+            "mobile": {},
+            "utilities": {"average_monthly_total_inr": 900, "payment_months_observed": 6},
+            "employment": {
+                "employment_type": "freelance",
+                "monthly_income_inr": 40_000,
+                "income_stability_score": 0.8,
+                "income_proof_type": "bank_statement",
+            },
+            "cash_flow": flow or cash_flow(),
+            **overrides,
+        }
     )
 
 
-def compliance(
-    rbi_compliant: bool = True,
-    fraud_risk: str = "low",
-    flags: list[str] | None = None,
-) -> ComplianceAgentOutput:
-    return ComplianceAgentOutput(
-        rbi_compliant=rbi_compliant,
-        fraud_risk=fraud_risk,
-        flags=flags or [],
-        notes="Synthetic compliance output used by the test suite.",
-    )
+class Statement:
+    """A bank statement written one line at a time, in any order, with the balance worked out."""
+
+    def __init__(self, start: str = "2026-06-01", opening: int = 0) -> None:
+        self.start = date.fromisoformat(start)
+        self.opening = opening
+        self.lines: list[tuple[date, str, int, int]] = []
+
+    def add(self, day: str | date, words: str, *, out: int = 0, into: int = 0) -> Statement:
+        self.lines.append((date.fromisoformat(day) if isinstance(day, str) else day, words, out, into))
+        return self
+
+    def monthly(self, day: int, words: str, *, out: int = 0, into: int = 0, months: int = 6) -> Statement:
+        for offset in range(self.start.month - 1, self.start.month - 1 + months):
+            self.add(date(self.start.year + offset // 12, offset % 12 + 1, day), words, out=out, into=into)
+        return self
+
+    @property
+    def rows(self) -> list[ParsedTransaction]:
+        balance, rows = self.opening, []
+        for day, words, out, into in sorted(self.lines, key=lambda line: line[0]):
+            balance += into - out
+            rows.append(ParsedTransaction(datetime(day.year, day.month, day.day), words, out, into, balance))
+        return rows

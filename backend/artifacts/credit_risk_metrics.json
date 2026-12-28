@@ -1,6 +1,0 @@
-{
-  "holdout_accuracy": 0.90352,
-  "holdout_macro_f1": 0.8367550889891056,
-  "cross_val_accuracy_mean": 0.9081599647258224,
-  "cross_val_accuracy_std": 0.0018538768128364654
-}

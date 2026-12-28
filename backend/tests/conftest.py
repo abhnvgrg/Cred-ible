@@ -19,9 +19,10 @@ else:
     os.environ.pop("DATABASE_URL", None)
 os.environ.setdefault("BCRYPT_ROUNDS", "4")
 
+from fastapi import Depends, FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.auth import create_user, reset_rate_limiter  # noqa: E402
+from app.auth import create_user, require_admin, reset_rate_limiter  # noqa: E402
 from app.main import app  # noqa: E402
 
 ANALYST_EMAIL = "analyst@example.com"
@@ -82,3 +83,15 @@ def analyst_headers(analyst_token) -> dict[str, str]:
 @pytest.fixture
 def admin_headers(admin_token) -> dict[str, str]:
     return {"Authorization": f"Bearer {admin_token}"}
+
+
+@pytest.fixture
+def admin_door(client):
+    """One admin-only page, to test the rule itself. The app has no such page at the moment."""
+    door = FastAPI()
+
+    @door.get("/admin")
+    def admin(_: dict = Depends(require_admin)) -> dict:
+        return {}
+
+    return TestClient(door)

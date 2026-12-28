@@ -1,0 +1,55 @@
+{
+  "trained_on": {
+    "version": "2026-12-28",
+    "loans": 681,
+    "missed_payments": 75,
+    "granted_from": "1993-07-05",
+    "granted_to": "1998-12-08",
+    "source": "PKDD'99 Discovery Challenge, a Czech bank"
+  },
+  "signals": {
+    "shortfall_months": {
+      "group": "repayment",
+      "zero_at": 1,
+      "full_at": 0,
+      "points": 170,
+      "average": 164
+    },
+    "comfortable_days": {
+      "group": "lifestyle",
+      "zero_at": 0.5,
+      "full_at": 1,
+      "points": 140,
+      "average": 122
+    },
+    "lowest_balance": {
+      "group": "lifestyle",
+      "zero_at": 0,
+      "full_at": 1,
+      "points": 110,
+      "average": 59
+    },
+    "steady_income": {
+      "group": "income",
+      "zero_at": 0,
+      "full_at": 1,
+      "points": 100,
+      "average": 67
+    },
+    "regular_payments": {
+      "group": "repayment",
+      "zero_at": 0,
+      "full_at": 0.1,
+      "points": 80,
+      "average": 43
+    }
+  },
+  "odds": {
+    "base": -4.267,
+    "per_point": 0.01619
+  },
+  "loan_size": {
+    "base": 1.02,
+    "per_income_share": 5.24
+  }
+}

@@ -103,7 +103,7 @@ def _is_upi(narration: str) -> bool:
     return any(keyword in lowered for keyword in UPI_KEYWORDS)
 
 
-def _is_internal_transfer(narration: str, borrower_name: str) -> bool:
+def is_internal_transfer(narration: str, borrower_name: str) -> bool:
     lowered = narration.lower()
     if any(keyword in lowered for keyword in INTERNAL_TRANSFER_KEYWORDS):
         return True
@@ -268,7 +268,7 @@ def derive_signals(
     regularity_score = _monthly_credit_regularity(monthly["monthly_credits"])
 
     internal_mask = frame["narration"].apply(
-        lambda text: _is_internal_transfer(text, borrower_name)
+        lambda text: is_internal_transfer(text, borrower_name)
     )
     income_rows = frame[(frame["credit"] > 0) & (~internal_mask)]
     monthly_income_series = (

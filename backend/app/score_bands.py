@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Single source of truth for the 300-900 Logic Score scale."""
+"""Single source of truth for the 300-900 scale."""
 
 SCORE_MIN = 300
 SCORE_MAX = 900

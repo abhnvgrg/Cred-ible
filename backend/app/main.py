@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import asyncio
+import json
 import logging
 import os
-import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from .agents import get_orchestration_status, run_all_agents
-from . import database, mailer, storage
+from . import database, explanation, mailer, storage
 from .auth import (
     AuthError,
     authenticate,
@@ -23,37 +21,24 @@ from .auth import (
     end_session,
     init_db,
     record_login_failure,
-    require_admin,
 )
 from .experience import get_marketplace_offers, run_what_if_simulation
-from .fixtures import load_personas
-from .ml_model import (
-    ModelTrainingError,
-    available_datasets,
-    model_is_trained,
-    predict_risk,
-    resolve_dataset_key,
-    train_model,
-)
-from .score_model import assess as assess_with_model
+from .fixtures import DEMO_BORROWERS, load_personas
+from .resolver import NotScorable, assess
 from .routes.parse import router as parse_router
-from .routes.score import router as score_router
-from .resolver import resolve_scores
 from .schemas import (
     AuthResponse,
-    BorrowerProfileInput,
     BorrowerSignalInput,
     LoginRequest,
     MarketplaceResponse,
     PasswordResetConfirm,
     PasswordResetRequest,
     RegisterRequest,
-    RiskPredictionResponse,
     ScoreResponse,
-    TrainModelResponse,
     WhatIfRequest,
     WhatIfResponse,
 )
+from .scorecard import SCORECARD_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +59,8 @@ def _seconds_until_expiry(expires_at_utc: str) -> int:
 
 app = FastAPI(
     title="Cred-ible Scoring API",
-    version="0.1.0",
-    description="Dynamic alternative credit scoring API for credit-invisible borrowers.",
+    version="1.0.0",
+    description="Credit scores from bank statements, learned from real loans, for people with no credit history.",
     lifespan=lifespan,
 )
 
@@ -106,9 +91,6 @@ app.add_middleware(
 )
 
 app.include_router(parse_router)
-app.include_router(score_router)
-
-DEMO_PERSONAS = load_personas()
 
 
 @app.get("/")
@@ -127,17 +109,15 @@ async def health() -> dict[str, str]:
 
 
 @app.get("/orchestration/status")
-async def orchestration_status() -> dict[str, str | int | bool | list[str]]:
-    return get_orchestration_status()
+async def orchestration_status() -> dict[str, str]:
+    return explanation.status()
 
 
 @app.get("/personas")
 async def list_personas() -> dict[str, list[dict[str, str]]]:
     return {
         "personas": [
-            {"id": "raju", "name": "Raju", "profile": "Vegetable vendor"},
-            {"id": "priya", "name": "Priya", "profile": "Freelance designer"},
-            {"id": "mohammed", "name": "Mohammed", "profile": "Small shop owner"},
+            {"id": demo.id, "name": demo.request.borrower_name, "profile": demo.profile} for demo in DEMO_BORROWERS
         ]
     }
 
@@ -147,27 +127,17 @@ async def score_borrower(
     payload: BorrowerSignalInput,
     _: dict = Depends(get_current_user),
 ) -> ScoreResponse:
-    started = time.perf_counter()
-    agent_outputs, model_assessment = await asyncio.gather(
-        run_all_agents(payload),
-        asyncio.to_thread(assess_with_model, payload),
-    )
-    processing_time_ms = int((time.perf_counter() - started) * 1000)
-
-    return resolve_scores(
-        payload=payload,
-        income=agent_outputs["income"],
-        repayment=agent_outputs["repayment"],
-        lifestyle=agent_outputs["lifestyle"],
-        compliance=agent_outputs["compliance"],
-        processing_time_ms=processing_time_ms,
-        model_assessment=model_assessment,
-    )
+    try:
+        result = assess(payload)
+    except NotScorable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result.explanation = await explanation.reword(result.explanation)
+    return result
 
 
 @app.post("/score/demo/{persona_id}", response_model=ScoreResponse)
 async def score_demo_persona(persona_id: str) -> ScoreResponse:
-    persona = DEMO_PERSONAS.get(persona_id.lower())
+    persona = load_personas().get(persona_id.lower())
     if not persona:
         raise HTTPException(status_code=404, detail=f"Unknown demo persona '{persona_id}'")
     return await score_borrower(persona)
@@ -295,42 +265,10 @@ async def marketplace_offers(score: int = 670) -> MarketplaceResponse:
 
 @app.get("/model/status")
 async def model_status() -> dict[str, bool]:
-    return {"trained": model_is_trained()}
+    return {"trained": SCORECARD_PATH.exists()}
 
 
-@app.get("/model/datasets")
-async def list_trainable_datasets(_: dict = Depends(require_admin)) -> dict:
-    return {"datasets": sorted(available_datasets())}
-
-
-@app.post("/model/train", response_model=TrainModelResponse)
-async def train_credit_model(
-    dataset: str | None = None,
-    _: dict = Depends(require_admin),
-) -> TrainModelResponse:
-    try:
-        dataset_path = resolve_dataset_key(dataset) if dataset else None
-        result = train_model(dataset_path=dataset_path)
-    except ModelTrainingError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return TrainModelResponse(**result.__dict__)
-
-
-@app.post("/model/predict-risk", response_model=RiskPredictionResponse)
-async def predict_credit_risk(
-    payload: BorrowerProfileInput,
-    _: dict = Depends(get_current_user),
-) -> RiskPredictionResponse:
-    try:
-        predicted_risk, class_probabilities, model_trained_at = predict_risk(payload.model_dump())
-    except ModelTrainingError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if predicted_risk not in {"low", "medium", "high"}:
-        raise HTTPException(status_code=500, detail=f"Unexpected model class '{predicted_risk}'.")
-
-    return RiskPredictionResponse(
-        predicted_risk=predicted_risk,
-        class_probabilities=class_probabilities,
-        model_trained_at_utc=model_trained_at,
-    )
+@app.get("/model/card")
+async def model_card() -> dict:
+    """The whole model: five signals, their points, and what they were learned from."""
+    return json.loads(SCORECARD_PATH.read_text(encoding="utf-8"))

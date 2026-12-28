@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -67,8 +68,30 @@ class FinancialSignal(BaseModel):
     emi_to_income_ratio: float | None = Field(default=None, ge=0)
 
 
+class CashFlowSignal(BaseModel):
+    """How the account was run in the last six months. The score is built from these and nothing else.
+
+    None means the statement does not show it. Shares are parts of one: 0.25 is a quarter.
+    """
+
+    months: float = Field(gt=0, le=6)
+    monthly_income_inr: float = Field(ge=0)
+    monthly_spend_inr: float = Field(ge=0)
+    monthly_loan_payments_inr: float = Field(default=0, ge=0)
+    lowest_balance_inr: float | None = None
+    lowest_balance_on: date | None = None
+    lowest_balance: float | None = None  # in months of income
+    comfortable_days: float | None = Field(default=None, ge=0, le=1)  # days holding half a month's income
+    steady_income: float | None = Field(default=None, ge=0, le=1)
+    regular_payments: float | None = Field(default=None, ge=0)  # share of income
+    shortfall_months: int = Field(default=0, ge=0, le=7)
+    last_shortfall_on: date | None = None
+    balances_add_up: bool | None = None
+    loan_requested_inr: float | None = Field(default=None, ge=0)
+
+
 class BorrowerSignalInput(BaseModel):
-    """Optional signals left as None were not observed and are scored neutrally."""
+    """What a statement shows about a borrower. Only cash_flow is scored; the rest is evidence for the lender."""
 
     borrower_name: str = Field(min_length=1, max_length=100)
     upi: UPISignal
@@ -79,6 +102,7 @@ class BorrowerSignalInput(BaseModel):
     employment: EmploymentSignal
     existing_emi_on_time_ratio: float | None = Field(default=None, ge=0, le=1)
     financials: FinancialSignal | None = None
+    cash_flow: CashFlowSignal | None = None
     declared_attributes: dict[str, str] = Field(default_factory=dict)
 
 
@@ -108,6 +132,31 @@ class ModelAssessment(BaseModel):
     trained_at_utc: str
 
 
+class SignalPoints(BaseModel):
+    """One habit, the points it earned and why. The points add up to final_score - 300."""
+
+    key: str
+    group: Literal["income", "repayment", "lifestyle"]
+    label: str
+    value: float | None
+    points: int = Field(ge=0)
+    max_points: int = Field(gt=0)
+    reason: str
+    improve: str | None = None
+
+
+class LoanFit(BaseModel):
+    monthly_payment_inr: float = Field(ge=0)
+    smallest_loan_inr: float = Field(ge=0)
+    largest_loan_inr: float = Field(ge=0)
+    existing_payments_inr: float = Field(ge=0)
+    assumes: str
+    requested_loan_inr: float | None = None
+    requested_payment_inr: float | None = None
+    requested_miss_rate: float | None = Field(default=None, ge=0, le=1)
+    requested_fits: bool | None = None
+
+
 class ScoreResponse(BaseModel):
     final_score: int = Field(ge=300, le=900)
     risk_level: FraudRiskLevel
@@ -125,6 +174,10 @@ class ScoreResponse(BaseModel):
     agent_outputs: dict[str, AgentScoreOutput | ComplianceAgentOutput]
     model_assessment: ModelAssessment | None = None
     model_weight: float = Field(default=0, ge=0, le=1)
+    component_labels: dict[str, str] = Field(default_factory=dict)
+    signals: list[SignalPoints] = Field(default_factory=list)
+    miss_rate: float | None = Field(default=None, ge=0, le=1)
+    loan: LoanFit | None = None
 
 
 class LoginRequest(BaseModel):
@@ -210,36 +263,6 @@ class MarketplaceResponse(BaseModel):
     disclaimer: str
 
 
-class BorrowerProfileInput(BaseModel):
-    occupation: str = Field(min_length=2, max_length=120)
-    sector: str | None = Field(default=None, min_length=2, max_length=120)
-    age: int = Field(ge=18, le=100)
-    city: str = Field(min_length=2, max_length=120)
-    state: str = Field(min_length=2, max_length=120)
-    monthly_income_inr: float = Field(ge=0, le=5_000_000)
-    years_in_business: int = Field(ge=0, le=60)
-    has_gst: bool
-    has_formal_rent: bool
-    has_bank_account: bool
-
-
-class TrainModelResponse(BaseModel):
-    records_used: int = Field(ge=1)
-    classes: list[str]
-    metrics: dict[str, float]
-    dataset_path: str
-    sheets_fused: list[str]
-    model_path: str
-    metrics_path: str
-    trained_at_utc: str
-
-
-class RiskPredictionResponse(BaseModel):
-    predicted_risk: Literal["low", "medium", "high"]
-    class_probabilities: dict[str, float]
-    model_trained_at_utc: str
-
-
 from .parse import (  # noqa: E402
     ParsePersonaSet,
     ParsePersonasResponse,
@@ -247,10 +270,3 @@ from .parse import (  # noqa: E402
     ParseResponse,
     ParsedSignals,
 )
-from .simulate import (  # noqa: E402
-    AgentDeltas,
-    ScoreSimulationRequest,
-    ScoreSimulationResponse,
-    SimulationSignals,
-)
-
