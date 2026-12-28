@@ -1,6 +1,6 @@
 # Cred-ible Backend
 
-This backend service is built with FastAPI and provides credit scoring, authentication, model training, and marketplace offer APIs.
+A FastAPI service that reads bank statements, scores them and manages accounts.
 
 ## Local setup
 
@@ -19,39 +19,28 @@ This backend service is built with FastAPI and provides credit scoring, authenti
    uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
    ```
 
-## Training the model
+## The model
 
-Trained models are included in `artifacts/`. To retrain, restore the dataset from git history first:
+Five numbers in `app/scorecard.json`. How they were learned and tested: [training/README.md](training/README.md).
 
-```powershell
-git restore --source 2de7188 -- ../50kborr.csv
-python train_model.py --dataset ../50kborr.csv
-```
+## Optional: reworded explanations
 
-## Parallel specialist orchestration
-
-The scoring pipeline dispatches income, repayment, lifestyle, and compliance specialists concurrently.
-
-- Default mode: `rules_parallel`
-- Optional mode: `llm_parallel` when LLM environment variables are configured
-
-Set these environment variables to enable LLM-backed specialists:
+An LLM can reword the explanation. It cannot change the score, and its text is used only if every number in it
+matches. Any OpenAI-compatible endpoint works:
 
 ```powershell
 $env:CREDIBLE_LLM_ORCHESTRATION="true"
 $env:CREDIBLE_LLM_API_KEY="your_api_key"
 $env:CREDIBLE_LLM_MODEL="gpt-4.1-mini"
 $env:CREDIBLE_LLM_ENDPOINT="https://api.openai.com/v1/chat/completions"
-$env:CREDIBLE_LLM_TIMEOUT_SECONDS="14"
+$env:CREDIBLE_LLM_TIMEOUT_SECONDS="8"
 ```
 
-Inspect runtime mode:
-
-- `GET /orchestration/status`
+`GET /orchestration/status` says whether it is on.
 
 ## Statement parser API
 
-The parser ingests PDF/CSV statements and derives agent-ready signals.
+The parser ingests PDF/CSV statements and measures what `/score` needs.
 
 - `POST /parse/statement` (multipart):
   - `file` (PDF or CSV)
@@ -59,7 +48,7 @@ The parser ingests PDF/CSV statements and derives agent-ready signals.
   - `employment_type`
   - `gst_applicable`
   - `loan_amount_requested`
-- `GET /parse/personas` for 4 precomputed demo personas
+- `GET /parse/personas` for the three demo borrowers. Their statements are in `app/fixtures`, written by `python -m scripts.demo_statements`
 
 Synthetic test statements can be generated from repo root with:
 
