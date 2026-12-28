@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
+import logging
 import os
 import urllib.error
 import urllib.request
 from typing import Any
 
-from pydantic import ValidationError
-
 from .schemas import AgentScoreOutput, BorrowerSignalInput, ComplianceAgentOutput, GSTSignal
+
+logger = logging.getLogger(__name__)
 
 PROHIBITED_SIGNALS = {"religion", "caste", "gender", "political_affiliation"}
 LLM_TRUE_VALUES = {"1", "true", "yes", "on"}
@@ -328,8 +330,15 @@ async def compliance_and_fraud_agent(payload: BorrowerSignalInput) -> Compliance
     )
 
 
-FALLBACK_FLAG_TEMPLATE = (
-    "{agent}: LLM scoring unavailable, deterministic rules used instead"
+# Kept out of the flags on purpose: flags lower the score and are shown as risk factors,
+# and a failed LLM call says nothing about the borrower.
+FALLBACK_NOTE = "Scored by the built-in rules because the LLM was unavailable."
+LLM_FAILURES = (
+    KeyError,
+    TypeError,
+    ValueError,  # includes invalid JSON and failed validation
+    OSError,  # includes timeouts, HTTP errors and dropped connections
+    http.client.HTTPException,
 )
 
 
@@ -556,14 +565,19 @@ async def _llm_compliance_agent(
     return ComplianceAgentOutput.model_validate(llm_output)
 
 
-def _append_fallback_flag(
-    output: AgentScoreOutput | ComplianceAgentOutput,
-    agent_name: str,
-) -> AgentScoreOutput | ComplianceAgentOutput:
-    note = FALLBACK_FLAG_TEMPLATE.format(agent=agent_name)
-    if note in output.flags:
-        return output
-    return output.model_copy(update={"flags": [*output.flags, note]})
+def _failure_reason(error: Exception) -> str:
+    """Name the failure for the logs, without the provider's message, which can quote the API key."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return type(error).__name__
+    try:
+        details = json.loads(error.read())["error"]
+        return f"HTTP {error.code} {details.get('code') or details.get('type')}"
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return f"HTTP {error.code}"
+
+
+def _log_failure(agent_name: str, error: Exception) -> None:
+    logger.warning("LLM call for the %s agent failed: %s. Using rules.", agent_name, _failure_reason(error))
 
 
 async def _run_scoring_agent_with_fallback(
@@ -586,20 +600,10 @@ async def _run_scoring_agent_with_fallback(
             model=str(llm_config["model"]),
             timeout_seconds=int(llm_config["timeout_seconds"]),
         )
-    except (
-        json.JSONDecodeError,
-        KeyError,
-        TypeError,
-        TimeoutError,
-        ValidationError,
-        ValueError,
-        urllib.error.URLError,
-    ):
+    except LLM_FAILURES as error:
+        _log_failure(agent_name, error)
         fallback = await rules_runner(payload)
-        flagged = _append_fallback_flag(fallback, agent_name)
-        if not isinstance(flagged, AgentScoreOutput):
-            raise TypeError(f"Fallback for {agent_name} did not return AgentScoreOutput.")
-        return flagged
+        return fallback.model_copy(update={"reasoning": f"{fallback.reasoning} {FALLBACK_NOTE}"})
 
 
 async def _run_compliance_agent_with_fallback(
@@ -619,20 +623,10 @@ async def _run_compliance_agent_with_fallback(
             model=str(llm_config["model"]),
             timeout_seconds=int(llm_config["timeout_seconds"]),
         )
-    except (
-        json.JSONDecodeError,
-        KeyError,
-        TypeError,
-        TimeoutError,
-        ValidationError,
-        ValueError,
-        urllib.error.URLError,
-    ):
+    except LLM_FAILURES as error:
+        _log_failure("compliance", error)
         fallback = await compliance_and_fraud_agent(payload)
-        flagged = _append_fallback_flag(fallback, "compliance")
-        if not isinstance(flagged, ComplianceAgentOutput):
-            raise TypeError("Fallback for compliance did not return ComplianceAgentOutput.")
-        return flagged
+        return fallback.model_copy(update={"notes": f"{fallback.notes} {FALLBACK_NOTE}"})
 
 
 async def run_all_agents(payload: BorrowerSignalInput) -> dict[str, AgentScoreOutput | ComplianceAgentOutput]:
